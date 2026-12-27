@@ -1,0 +1,136 @@
+package com.wtube.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.wtube.app.data.Channel
+
+@Composable
+fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingValues) {
+    val state = vm.search
+    val focus = LocalFocusManager.current
+    val requester = remember { FocusRequester() }
+    val progress = progressById(vm)
+    LaunchedEffect(Unit) { if (state.submitted.isEmpty()) requester.requestFocus() }
+
+    fun submit(query: String) {
+        focus.clearFocus()
+        vm.submitSearch(query)
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp).glass(CircleShape).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Search, null, tint = Cyan)
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = state.text,
+                onValueChange = vm::typeSearch,
+                modifier = Modifier.weight(1f).focusRequester(requester),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
+                cursorBrush = SolidColor(Cyan),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit(state.text) }),
+                decorationBox = { field ->
+                    if (state.text.isEmpty()) Text("Buscar vídeos o canales", color = Muted)
+                    field()
+                }
+            )
+            if (state.text.isNotEmpty()) {
+                Icon(Icons.Rounded.Close, "Borrar", Modifier.clickable { vm.typeSearch("") }, tint = Muted)
+            }
+        }
+
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = bottomPadding) {
+            if (state.submitted.isEmpty()) {
+                items(state.suggestions) { suggestion ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { submit(suggestion) }.padding(horizontal = 24.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = Muted)
+                        Text(suggestion, Modifier.weight(1f).padding(horizontal = 16.dp))
+                        Icon(
+                            Icons.Rounded.NorthWest,
+                            "Completar",
+                            Modifier.clickable { vm.typeSearch(suggestion) },
+                            tint = Muted
+                        )
+                    }
+                }
+            } else {
+                items(state.channels, key = { it.url }) { ChannelRow(it, actions) }
+                items(state.videos, key = { it.id }) { VideoRow(it, actions, progress[it.id] ?: 0f) }
+                if (state.loading) {
+                    item { Row(Modifier.fillMaxWidth().padding(24.dp)) { Spacer(Modifier.weight(1f)); OrbitLoader(); Spacer(Modifier.weight(1f)) } }
+                } else if (state.next != null) {
+                    item { LaunchedEffect(state.next) { vm.searchMore() } }
+                } else if (state.videos.isEmpty() && state.channels.isEmpty()) {
+                    item {
+                        Message("Sin resultados", state.error.orEmpty(), "Reintentar") { submit(state.submitted) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChannelRow(channel: Channel, actions: VideoActions) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .glass(MaterialTheme.shapes.large)
+            .clickable { actions.openChannel(channel.url, channel.name) }
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Avatar(channel.avatar, channel.name, 52.dp)
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(channel.name, fontWeight = FontWeight.Bold)
+            if (channel.subscribers >= 0) {
+                Text(
+                    "${formatCount(channel.subscribers)} suscriptores",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted
+                )
+            }
+        }
+    }
+}

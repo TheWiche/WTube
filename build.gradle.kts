@@ -1,0 +1,11 @@
+buildscript {
+    dependencies {
+        // NewPipeExtractor is built with a newer Kotlin than the one bundled with AGP.
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+    }
+}
+
+plugins {
+    id("com.android.application") version "9.2.1" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
+}

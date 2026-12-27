@@ -1,0 +1,263 @@
+package com.wtube.app.ui
+
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.wtube.app.data.Video
+import com.wtube.app.data.YouTubeRepository
+import com.wtube.app.player.PlaybackService
+
+private val NavBarHeight = 72.dp
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+    private var inPip by mutableStateOf(false)
+    private var leftPip = false
+    private var controller: ListenableFuture<MediaController>? = null
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // The app is always dark: light system icons and no scrim behind the buttons.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+        super.onCreate(savedInstanceState)
+        // A connected controller is what lets the session service run and show its notification.
+        controller = MediaController.Builder(
+            this,
+            SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        ).buildAsync()
+        setContent { WTubeTheme { App() } }
+        if (savedInstanceState == null) handleLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** Opens a video shared from, or tapped in, another app. */
+    private fun handleLink(intent: Intent) {
+        val text = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> null
+        } ?: return
+        val id = YouTubeRepository.videoId(text) ?: return
+        vm.open(Video(id, "Cargando…"))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        leftPip = false
+        vm.engine.setVideoEnabled(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        // Closing the floating window means "stop", not "keep playing".
+        if (!vm.settings.backgroundPlayback || leftPip) {
+            vm.engine.player.pause()
+        } else {
+            vm.engine.setVideoEnabled(false)
+        }
+    }
+
+    override fun onDestroy() {
+        controller?.let(MediaController::releaseFuture)
+        super.onDestroy()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        leftPip = !isInPictureInPictureMode
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        leftPip = false
+    }
+
+    private fun enterPip() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+    }
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || vm.settings.askedNotifications) return
+        vm.settings.askedNotifications = true
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun share(video: Video) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, video.url)
+        startActivity(Intent.createChooser(send, "Compartir"))
+    }
+
+    @Composable
+    private fun App() {
+        val now by vm.engine.now.collectAsState()
+        val saved by vm.library.saved.collectAsState()
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val fullscreen = now != null && vm.playerExpanded && landscape && !inPip
+
+        val actions = remember(saved) {
+            VideoActions(
+                open = vm::open,
+                toggleSaved = vm.library::toggleSaved,
+                isSaved = { video -> saved.any { it.id == video.id } },
+                share = ::share,
+                openChannel = vm::openChannel
+            )
+        }
+
+        LaunchedEffect(now != null) {
+            if (now != null) askForNotifications() else vm.playerExpanded = false
+        }
+        LaunchedEffect(fullscreen) { applyImmersive(fullscreen) }
+        LaunchedEffect(vm.playerExpanded) {
+            if (!vm.playerExpanded) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+
+        fun toggleFullscreen() {
+            requestedOrientation = if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+
+        BackHandler(enabled = fullscreen || vm.playerExpanded || vm.backStack.size > 1) {
+            when {
+                fullscreen -> toggleFullscreen()
+                vm.playerExpanded -> vm.playerExpanded = false
+                else -> vm.back()
+            }
+        }
+
+        Surface(Modifier.fillMaxSize(), color = Space, contentColor = Ink) {
+            Box(Modifier.fillMaxSize().nebula()) {
+                val systemNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val bottom = PaddingValues(
+                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 12.dp else 8.dp
+                )
+                when (val screen = vm.screen) {
+                    Screen.Home -> HomeScreen(vm, actions, bottom)
+                    Screen.Search -> SearchScreen(vm, actions, bottom)
+                    Screen.Library -> LibraryScreen(vm, actions, bottom)
+                    is Screen.ChannelView -> ChannelScreen(vm, screen, actions, bottom)
+                }
+                NavBar(Modifier.align(Alignment.BottomCenter))
+                now?.let {
+                    PlayerOverlay(
+                        vm, it, actions, NavBarHeight, fullscreen, inPip,
+                        onToggleFullscreen = ::toggleFullscreen,
+                        onPip = ::enterPip
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyImmersive(immersive: Boolean) {
+        val insets = WindowCompat.getInsetsController(window, window.decorView)
+        if (immersive) {
+            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            insets.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    @Composable
+    private fun NavBar(modifier: Modifier) {
+        Box(modifier.fillMaxWidth().navigationBarsPadding().height(NavBarHeight).padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxSize().glass(CircleShape, Color(0xF20D0F1F)).padding(5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val current = vm.backStack.lastOrNull { it !is Screen.ChannelView }
+                NavItem("Inicio", Icons.Rounded.Home, current == Screen.Home, Screen.Home, Modifier.weight(1f))
+                NavItem("Buscar", Icons.Rounded.Search, current == Screen.Search, Screen.Search, Modifier.weight(1f))
+                NavItem("Biblioteca", Icons.Rounded.VideoLibrary, current == Screen.Library, Screen.Library, Modifier.weight(1f))
+            }
+        }
+    }
+
+    @Composable
+    private fun NavItem(label: String, icon: ImageVector, selected: Boolean, target: Screen, modifier: Modifier) {
+        Column(
+            modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .then(if (selected) Modifier.background(Accent) else Modifier)
+                .clickable { vm.navigate(target) },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, label, tint = if (selected) Space else Muted)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Space else Muted)
+        }
+    }
+}

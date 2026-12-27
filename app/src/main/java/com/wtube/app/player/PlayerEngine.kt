@@ -1,0 +1,481 @@
+package com.wtube.app.player
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.session.MediaSession
+import com.wtube.app.Settings
+import com.wtube.app.data.Library
+import com.wtube.app.data.PlayableStream
+import com.wtube.app.data.Video
+import com.wtube.app.data.YouTubeRepository
+import com.wtube.app.ui.MainActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class NowPlaying(
+    val video: Video,
+    val stream: PlayableStream? = null,
+    val error: String? = null
+) {
+    val loading: Boolean get() = stream == null && error == null
+}
+
+data class PlaybackState(
+    val playing: Boolean = false,
+    val buffering: Boolean = false,
+    val ended: Boolean = false,
+    val videoHeight: Int = 0
+)
+
+data class Quality(val label: String, val width: Int, val height: Int)
+
+/**
+ * The single player of the app. It owns the queue: the current video plus, once extracted, the
+ * next one, which ExoPlayer starts buffering ahead of time.
+ */
+@OptIn(UnstableApi::class)
+class PlayerEngine(
+    context: Context,
+    private val youtube: YouTubeRepository,
+    private val library: Library,
+    private val settings: Settings
+) {
+    private val scope = MainScope()
+
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(MergingFactory(DefaultMediaSourceFactory(context)))
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .setSeekBackIncrementMs(SEEK_STEP_MS)
+        .setSeekForwardIncrementMs(SEEK_STEP_MS)
+        .build()
+
+    val session: MediaSession = MediaSession.Builder(context, player)
+        .setSessionActivity(
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        )
+        .build()
+
+    private val _now = MutableStateFlow<NowPlaying?>(null)
+    val now = _now.asStateFlow()
+
+    private val _upNext = MutableStateFlow<List<Video>>(emptyList())
+    val upNext = _upNext.asStateFlow()
+
+    /** Id of the video already queued in the player, ready to start without waiting. */
+    private val _preloadedId = MutableStateFlow<String?>(null)
+    val preloadedId = _preloadedId.asStateFlow()
+
+    private val _state = MutableStateFlow(PlaybackState())
+    val state = _state.asStateFlow()
+
+    private val _qualities = MutableStateFlow<List<Quality>>(emptyList())
+    val qualities = _qualities.asStateFlow()
+
+    /** The quality chosen by hand for this video, or null for automatic. */
+    private val _quality = MutableStateFlow<Quality?>(null)
+    val quality = _quality.asStateFlow()
+
+    private val _sleepAtMs = MutableStateFlow<Long?>(null)
+    val sleepAtMs = _sleepAtMs.asStateFlow()
+
+    private var loadJob: Job? = null
+    private var nextJob: Job? = null
+    private var sleepJob: Job? = null
+    private val previous = ArrayDeque<Video>()
+    private val played = HashSet<String>()
+    private val queued = HashMap<String, PlayableStream>()
+    private var retriedId: String? = null
+    private var retriedAtMs = 0L
+
+    init {
+        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(PRELOAD_US)
+        player.addListener(Listener())
+        scope.launch {
+            while (isActive) {
+                delay(SAVE_EVERY_MS)
+                if (player.isPlaying) saveProgress()
+            }
+        }
+    }
+
+    fun play(video: Video, rememberCurrent: Boolean = true) {
+        val current = _now.value
+        if (current?.video?.id == video.id && current.error == null) {
+            player.play()
+            return
+        }
+        saveProgress()
+        if (rememberCurrent && current != null) previous.addLast(current.video)
+        load(video, library.resumePosition(video.id))
+    }
+
+    private fun load(video: Video, startMs: Long) {
+        loadJob?.cancel()
+        nextJob?.cancel()
+        player.stop()
+        player.clearMediaItems()
+        queued.clear()
+        played.add(video.id)
+        _preloadedId.value = null
+        _upNext.value = emptyList()
+        resetQuality()
+        _now.value = NowPlaying(video)
+        player.playWhenReady = true
+        loadJob = scope.launch {
+            try {
+                val stream = youtube.stream(video.id)
+                val item = mediaItem(stream) ?: error("Este vídeo no tiene un formato compatible")
+                queued[video.id] = stream
+                _now.value = NowPlaying(merge(video, stream.video), stream)
+                player.setMediaItem(item, startMs)
+                player.setPlaybackSpeed(if (stream.video.live) 1f else settings.speed)
+                player.prepare()
+                saveProgress(startMs)
+                _upNext.value = candidates(stream)
+                prepareNext()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot load ${video.id}", e)
+                youtube.forget(video.id)
+                _now.value = NowPlaying(video, error = describe(e))
+            } catch (e: LinkageError) {
+                Log.e(TAG, "Extractor cannot run on this device", e)
+                _now.value = NowPlaying(video, error = "Este Android no puede ejecutar el extractor")
+            }
+        }
+    }
+
+    fun retry() {
+        val current = _now.value ?: return
+        youtube.forget(current.video.id)
+        load(current.video, library.resumePosition(current.video.id))
+    }
+
+    fun next() {
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
+            player.play()
+        } else {
+            _upNext.value.firstOrNull()?.let { play(it) }
+        }
+    }
+
+    val hasPrevious: Boolean get() = previous.isNotEmpty()
+
+    /** Restarts the video, or goes back to the one before if it has only just started. */
+    fun previous() {
+        if (player.currentPosition > RESTART_AFTER_MS || previous.isEmpty()) {
+            player.seekTo(0)
+            player.play()
+        } else {
+            saveProgress()
+            load(previous.removeLast(), 0)
+        }
+    }
+
+    fun togglePlay() {
+        when {
+            player.playbackState == Player.STATE_ENDED -> {
+                player.seekTo(0)
+                player.play()
+            }
+            player.playWhenReady -> player.pause()
+            else -> player.play()
+        }
+    }
+
+    fun close() {
+        saveProgress()
+        loadJob?.cancel()
+        nextJob?.cancel()
+        setSleepTimer(null)
+        player.stop()
+        player.clearMediaItems()
+        previous.clear()
+        queued.clear()
+        _now.value = null
+        _upNext.value = emptyList()
+        _preloadedId.value = null
+    }
+
+    fun setSpeed(speed: Float) {
+        settings.speed = speed
+        player.setPlaybackSpeed(speed)
+    }
+
+    fun setAutoplay(enabled: Boolean) {
+        settings.autoplay = enabled
+        if (enabled) {
+            prepareNext()
+        } else if (player.mediaItemCount > player.currentMediaItemIndex + 1) {
+            player.removeMediaItems(player.currentMediaItemIndex + 1, player.mediaItemCount)
+            _preloadedId.value = null
+        }
+    }
+
+    /** Pauses after [minutes], or cancels the timer when null. */
+    fun setSleepTimer(minutes: Int?) {
+        sleepJob?.cancel()
+        _sleepAtMs.value = minutes?.let { System.currentTimeMillis() + it * 60_000L }
+        if (minutes == null) return
+        sleepJob = scope.launch {
+            delay(minutes * 60_000L)
+            player.pause()
+            _sleepAtMs.value = null
+        }
+    }
+
+    /** Audio only while nothing is on screen: the video track is not even downloaded. */
+    fun setVideoEnabled(enabled: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
+            .build()
+    }
+
+    fun selectQuality(quality: Quality?) {
+        _quality.value = quality
+        applyQuality(quality)
+    }
+
+    private fun resetQuality() {
+        _quality.value = null
+        _qualities.value = emptyList()
+        applyQuality(null)
+    }
+
+    private fun applyQuality(quality: Quality?) {
+        val params = player.trackSelectionParameters.buildUpon()
+            .clearVideoSizeConstraints()
+            .setMinVideoSize(0, 0)
+        if (quality != null) {
+            params.setMaxVideoSize(quality.width, quality.height)
+                .setMinVideoSize(quality.width, quality.height)
+        } else if (settings.maxQuality > 0) {
+            // Bound both sides by the long edge of the limit, so vertical videos keep theirs.
+            val longEdge = settings.maxQuality * 16 / 9
+            params.setMaxVideoSize(longEdge, longEdge)
+        }
+        player.trackSelectionParameters = params.build()
+    }
+
+    fun onMaxQualityChanged() = applyQuality(_quality.value)
+
+    private fun candidates(stream: PlayableStream): List<Video> =
+        stream.related.filterNot { it.id in played }
+
+    /** Extracts the next video early and queues it, skipping any that cannot be played. */
+    private fun prepareNext() {
+        nextJob?.cancel()
+        nextJob = scope.launch {
+            // Let the current video start first: it needs the bandwidth.
+            delay(PREPARE_NEXT_AFTER_MS)
+            var attempts = 0
+            while (attempts++ < 3) {
+                val candidate = _upNext.value.firstOrNull() ?: return@launch
+                try {
+                    val stream = youtube.stream(candidate.id)
+                    val item = mediaItem(stream)
+                    if (item != null) {
+                        if (settings.autoplay && player.mediaItemCount == player.currentMediaItemIndex + 1) {
+                            queued[candidate.id] = stream
+                            player.addMediaItem(item)
+                            _preloadedId.value = candidate.id
+                        }
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot preload ${candidate.id}", e)
+                }
+                _upNext.update { list -> list.filterNot { it.id == candidate.id } }
+            }
+        }
+    }
+
+    private fun mediaItem(stream: PlayableStream): MediaItem? {
+        val video = stream.video
+        val builder = MediaItem.Builder()
+            .setMediaId(video.id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(video.title)
+                    .setArtist(video.channel)
+                    .setArtworkUri(video.thumbnail.takeIf { it.isNotEmpty() }?.let(Uri::parse))
+                    .build()
+            )
+        return when {
+            stream.hlsUrl != null ->
+                builder.setUri(stream.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+            stream.videoUrl != null && stream.audioUrl != null ->
+                builder.setUri(stream.videoUrl).setTag(AudioSource(stream.audioUrl)).build()
+            else -> null
+        }
+    }
+
+    /** Keeps what the list already knew when the extraction does not report it. */
+    private fun merge(listed: Video, extracted: Video) = extracted.copy(
+        thumbnail = extracted.thumbnail.ifEmpty { listed.thumbnail },
+        uploaded = extracted.uploaded.ifEmpty { listed.uploaded }
+    )
+
+    private fun saveProgress(position: Long = player.currentPosition) {
+        val current = _now.value ?: return
+        if (current.stream == null) return
+        library.recordWatch(current.video, if (current.video.live) 0 else position)
+    }
+
+    private fun describe(error: Exception): String = when {
+        error is java.io.IOException -> "Sin conexión. Revisa tu internet."
+        error.javaClass.simpleName.contains("ReCaptcha") -> "YouTube pide un captcha. Prueba más tarde."
+        error.javaClass.simpleName.contains("AgeRestricted") -> "Vídeo con restricción de edad: necesita cuenta."
+        else -> error.message ?: "No se pudo reproducir este vídeo"
+    }
+
+    private inner class Listener : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            _state.value = PlaybackState(
+                playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                ended = player.playbackState == Player.STATE_ENDED,
+                videoHeight = minOf(player.videoSize.width, player.videoSize.height)
+            )
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            val old = oldPosition.mediaItem?.mediaId ?: return
+            val new = newPosition.mediaItem?.mediaId ?: return
+            val current = _now.value ?: return
+            if (old != new && current.video.id == old) {
+                library.recordWatch(current.video, oldPosition.positionMs)
+                previous.addLast(current.video)
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val id = mediaItem?.mediaId ?: return
+            if (id == _now.value?.video?.id) return
+            val stream = queued[id] ?: return
+            played.add(id)
+            resetQuality()
+            _preloadedId.value = null
+            _now.value = NowPlaying(stream.video, stream)
+            _upNext.value = candidates(stream)
+            saveProgress(0)
+            // Posted: the playlist must not change in the middle of the player's own callback.
+            scope.launch {
+                if (player.currentMediaItemIndex > 0) player.removeMediaItems(0, player.currentMediaItemIndex)
+                prepareNext()
+            }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            _state.update { it.copy(videoHeight = minOf(videoSize.width, videoSize.height)) }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val found = tracks.groups
+                .filter { it.type == C.TRACK_TYPE_VIDEO }
+                .flatMap { group ->
+                    (0 until group.length)
+                        .filter { group.isTrackSupported(it) }
+                        .map { group.getTrackFormat(it) }
+                }
+                .filter { it.width > 0 && it.height > 0 }
+                .sortedByDescending { it.height }
+                .map(::quality)
+                .distinctBy { it.label }
+            if (found.isNotEmpty()) _qualities.value = found
+        }
+
+        private fun quality(format: Format): Quality {
+            val fps = if (format.frameRate > 30f) format.frameRate.toInt().toString() else ""
+            return Quality("${minOf(format.width, format.height)}p$fps", format.width, format.height)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val current = _now.value ?: return
+            Log.w(TAG, "Playback failed for ${current.video.id}", error)
+            val position = player.currentPosition
+            youtube.forget(current.video.id)
+            // YouTube can stop accepting addresses mid-video (NewPipe issue 13824), and they also
+            // expire. New ones usually work, so keep asking as long as playback keeps advancing.
+            if (retriedId != current.video.id || position > retriedAtMs + RETRY_PROGRESS_MS) {
+                retriedId = current.video.id
+                retriedAtMs = position
+                load(current.video, position)
+            } else {
+                _now.value = NowPlaying(current.video, error = "Error de reproducción (${error.errorCodeName})")
+            }
+        }
+    }
+
+    private data class AudioSource(val url: String)
+
+    /** Plays separate video and audio streams together, for videos without HLS. */
+    private class MergingFactory(private val default: DefaultMediaSourceFactory) :
+        MediaSource.Factory by default {
+        override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+            val audio = mediaItem.localConfiguration?.tag as? AudioSource
+                ?: return default.createMediaSource(mediaItem)
+            return MergingMediaSource(
+                default.createMediaSource(mediaItem),
+                default.createMediaSource(MediaItem.fromUri(audio.url))
+            )
+        }
+    }
+
+    private companion object {
+        const val TAG = "WTubePlayer"
+        const val SEEK_STEP_MS = 10_000L
+        const val PRELOAD_US = 10_000_000L
+        const val PREPARE_NEXT_AFTER_MS = 2_000L
+        const val SAVE_EVERY_MS = 5_000L
+        const val RESTART_AFTER_MS = 5_000L
+        const val RETRY_PROGRESS_MS = 10_000L
+    }
+}
