@@ -1,105 +1,81 @@
 package com.wtube.app.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wtube.app.R
 
-val Space = Color(0xFF05060F)
-val Panel = Color(0xFF0D0F1F)
-val Cyan = Color(0xFF22D3EE)
-val Violet = Color(0xFFA855F7)
-val Magenta = Color(0xFFF43F9E)
-val Ink = Color(0xFFF2F4FF)
-val Muted = Color(0xFF8B90AE)
+// Neutral on purpose: the thumbnails bring the colour.
+val Bg = Color(0xFF0F0F11)
+val Panel = Color(0xFF1A1A1D)
+/** Translucent, so it sits on the plain background and on a tinted page alike. */
+val Fill = Color(0x17FFFFFF)
+val Line = Color(0x1AFFFFFF)
+val Ink = Color(0xFFF4F4F5)
+val Muted = Color(0xFFA2A2AA)
 
-val Accent = Brush.linearGradient(listOf(Cyan, Violet))
-private val GlassEdge = Brush.linearGradient(listOf(Color(0x33FFFFFF), Color(0x08FFFFFF), Color(0x14A855F7)))
+/** The one colour, kept for what is about playback: progress, live, what plays next. */
+val Signal = Color(0xFFFF5436)
 
-/** A translucent surface with a lit edge, the building block of the interface. */
-fun Modifier.glass(shape: Shape, fill: Color = Color(0x0DFFFFFF)): Modifier =
-    clip(shape).background(fill).border(1.dp, GlassEdge, shape)
-
-/** The deep background with two soft lights in opposite corners. */
-fun Modifier.nebula(): Modifier = background(Space).drawBehind {
-    drawRect(
-        Brush.radialGradient(
-            listOf(Color(0x2622D3EE), Color.Transparent),
-            center = Offset(0f, 0f),
-            radius = size.width * 1.1f
-        )
-    )
-    drawRect(
-        Brush.radialGradient(
-            listOf(Color(0x22A855F7), Color.Transparent),
-            center = Offset(size.width, size.height * 0.42f),
-            radius = size.width
-        )
-    )
-}
-
-private val Grotesk = FontFamily(
-    Font(R.font.grotesk_regular, FontWeight.Normal),
-    Font(R.font.grotesk_medium, FontWeight.Medium),
-    Font(R.font.grotesk_bold, FontWeight.Bold)
+private val Schibsted = FontFamily(
+    Font(R.font.schibsted_regular, FontWeight.Normal),
+    Font(R.font.schibsted_medium, FontWeight.Medium),
+    Font(R.font.schibsted_semibold, FontWeight.SemiBold),
+    Font(R.font.schibsted_bold, FontWeight.Bold),
+    Font(R.font.schibsted_extrabold, FontWeight.ExtraBold)
 )
 
-private fun typography(): Typography {
-    val base = Typography()
-    fun TextStyle.grotesk() = copy(fontFamily = Grotesk)
-    return Typography(
-        displayLarge = base.displayLarge.grotesk(),
-        displayMedium = base.displayMedium.grotesk(),
-        displaySmall = base.displaySmall.grotesk(),
-        headlineLarge = base.headlineLarge.grotesk(),
-        headlineMedium = base.headlineMedium.grotesk(),
-        headlineSmall = base.headlineSmall.grotesk(),
-        titleLarge = base.titleLarge.grotesk(),
-        titleMedium = base.titleMedium.grotesk(),
-        titleSmall = base.titleSmall.grotesk(),
-        bodyLarge = base.bodyLarge.grotesk(),
-        bodyMedium = base.bodyMedium.grotesk(),
-        bodySmall = base.bodySmall.grotesk(),
-        labelLarge = base.labelLarge.grotesk(),
-        labelMedium = base.labelMedium.grotesk(),
-        labelSmall = base.labelSmall.grotesk()
-    )
-}
+private fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Float = 0f) = TextStyle(
+    fontFamily = Schibsted,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    fontWeight = weight,
+    letterSpacing = spacing.sp
+)
+
+private val Type = Typography(
+    headlineMedium = style(28, 34, FontWeight.ExtraBold, -0.6f),
+    headlineSmall = style(23, 28, FontWeight.ExtraBold, -0.5f),
+    titleLarge = style(19, 25, FontWeight.Bold, -0.2f),
+    titleMedium = style(17, 22, FontWeight.Bold, -0.2f),
+    titleSmall = style(15, 20, FontWeight.SemiBold),
+    bodyLarge = style(16, 22),
+    bodyMedium = style(14, 19),
+    bodySmall = style(13, 18),
+    labelLarge = style(14, 18, FontWeight.SemiBold),
+    labelMedium = style(12, 16, FontWeight.Medium),
+    labelSmall = style(11, 14, FontWeight.Medium)
+)
 
 @Composable
 fun WTubeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Cyan,
-            secondary = Violet,
-            tertiary = Magenta,
-            background = Space,
-            surface = Panel,
-            surfaceContainer = Panel,
-            surfaceContainerLow = Panel,
-            surfaceContainerHigh = Color(0xFF15182C),
-            onPrimary = Space,
+            primary = Ink,
+            onPrimary = Bg,
+            secondary = Signal,
+            secondaryContainer = Fill,
+            background = Bg,
             onBackground = Ink,
+            surface = Bg,
             onSurface = Ink,
             onSurfaceVariant = Muted,
-            outline = Color(0x33FFFFFF)
+            surfaceContainerLow = Panel,
+            surfaceContainer = Panel,
+            surfaceContainerHigh = Panel,
+            surfaceContainerHighest = Color(0xFF29292E),
+            outline = Color(0xFF55555C),
+            outlineVariant = Line,
+            error = Signal
         ),
-        typography = typography(),
+        typography = Type,
         content = content
     )
 }

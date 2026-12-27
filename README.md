@@ -6,7 +6,8 @@ Reproductor de vídeos de YouTube para Android, nativo y sin WebView. Sin cuenta
 
 - Inicio, tendencias, categorías, búsqueda con sugerencias y páginas de canal.
 - Reproductor propio (Media3/ExoPlayer) con calidad, velocidad, pantalla completa, ventana flotante y reproductor mini.
-- Audio en segundo plano y con la pantalla apagada, con controles en la notificación.
+- Audio en segundo plano y con la pantalla apagada, con controles en la notificación. Al rato de no
+  mirarse, el vídeo baja a la calidad mínima para gastar menos datos y vuelve al regresar.
 - Precarga el siguiente vídeo para que empiece al instante.
 - Suscripciones, guardados, historial y «seguir viendo», guardados solo en el teléfono.
 - Importa tus suscripciones desde Google Takeout (`subscriptions.csv`).
@@ -61,3 +62,6 @@ continúa donde iba, pero puede notarse un corte.
 ## Licencia
 
 [GPL-3.0](LICENSE), la misma que NewPipeExtractor. WTube no está afiliada a YouTube ni a Google.
+
+La tipografía es Schibsted Grotesk, con
+[licencia OFL](app/src/main/assets/licenses/SchibstedGrotesk-OFL.txt).

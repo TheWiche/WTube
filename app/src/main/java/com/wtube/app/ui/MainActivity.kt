@@ -24,19 +24,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,8 +55,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -65,7 +68,7 @@ import com.wtube.app.data.Video
 import com.wtube.app.data.YouTubeRepository
 import com.wtube.app.player.PlaybackService
 
-private val NavBarHeight = 72.dp
+private val NavBarHeight = 64.dp
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -112,7 +115,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         leftPip = false
-        vm.engine.setVideoEnabled(true)
+        vm.engine.setOnScreen(true)
     }
 
     override fun onStop() {
@@ -122,7 +125,7 @@ class MainActivity : ComponentActivity() {
         if (!vm.settings.backgroundPlayback || leftPip) {
             vm.engine.player.pause()
         } else {
-            vm.engine.setVideoEnabled(false)
+            vm.engine.setOnScreen(false)
         }
     }
 
@@ -196,11 +199,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Surface(Modifier.fillMaxSize(), color = Space, contentColor = Ink) {
-            Box(Modifier.fillMaxSize().nebula()) {
+        Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Ink) {
+            Box(Modifier.fillMaxSize()) {
                 val systemNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val bottom = PaddingValues(
-                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 12.dp else 8.dp
+                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 8.dp else 8.dp
                 )
                 when (val screen = vm.screen) {
                     Screen.Home -> HomeScreen(vm, actions, bottom)
@@ -232,32 +235,34 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun NavBar(modifier: Modifier) {
-        Box(modifier.fillMaxWidth().navigationBarsPadding().height(NavBarHeight).padding(horizontal = 24.dp, vertical = 8.dp)) {
-            Row(
-                Modifier.fillMaxSize().glass(CircleShape, Color(0xF20D0F1F)).padding(5.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val current = vm.backStack.lastOrNull { it !is Screen.ChannelView }
-                NavItem("Inicio", Icons.Rounded.Home, current == Screen.Home, Screen.Home, Modifier.weight(1f))
-                NavItem("Buscar", Icons.Rounded.Search, current == Screen.Search, Screen.Search, Modifier.weight(1f))
-                NavItem("Biblioteca", Icons.Rounded.VideoLibrary, current == Screen.Library, Screen.Library, Modifier.weight(1f))
+        Box(modifier.fillMaxWidth().background(Bg).navigationBarsPadding().height(NavBarHeight)) {
+            val current = vm.backStack.lastOrNull { it !is Screen.ChannelView }
+            Row(Modifier.fillMaxSize()) {
+                NavItem("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, current, Screen.Home)
+                NavItem("Buscar", Icons.Rounded.Search, Icons.Outlined.Search, current, Screen.Search)
+                NavItem("Biblioteca", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, current, Screen.Library)
             }
+            HorizontalDivider(color = Line)
         }
     }
 
     @Composable
-    private fun NavItem(label: String, icon: ImageVector, selected: Boolean, target: Screen, modifier: Modifier) {
+    private fun RowScope.NavItem(
+        label: String,
+        filled: ImageVector,
+        outlined: ImageVector,
+        current: Screen?,
+        target: Screen
+    ) {
+        val selected = current == target
+        val color = if (selected) Ink else Muted
         Column(
-            modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .then(if (selected) Modifier.background(Accent) else Modifier)
-                .clickable { vm.navigate(target) },
+            Modifier.weight(1f).fillMaxHeight().clickable { vm.navigate(target) },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, label, tint = if (selected) Space else Muted)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Space else Muted)
+            Icon(if (selected) filled else outlined, null, tint = color)
+            Text(label, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.labelSmall, color = color)
         }
     }
 }

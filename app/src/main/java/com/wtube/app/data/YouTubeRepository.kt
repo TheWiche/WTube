@@ -87,6 +87,7 @@ class YouTubeRepository(language: String = "es", country: String = "CO") {
             durationSec = info.duration,
             views = info.viewCount,
             uploaded = info.textualUploadDate.orEmpty(),
+            uploadedAtMs = info.uploadDate?.instant?.toEpochMilli() ?: 0,
             live = live
         )
         // Fallback pair for videos without HLS: H.264 up to 1080p plays on every device.

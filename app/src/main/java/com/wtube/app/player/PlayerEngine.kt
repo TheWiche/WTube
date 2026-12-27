@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import com.wtube.app.Settings
 import com.wtube.app.data.Library
@@ -68,7 +69,13 @@ class PlayerEngine(
 ) {
     private val scope = MainScope()
 
+    /** Read by the player's own thread. */
+    @Volatile
+    private var videoUnwatched = false
+    private var unwatchedJob: Job? = null
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setTrackSelector(DefaultTrackSelector(context, QuietSelectionFactory { videoUnwatched }))
         .setMediaSourceFactory(MergingFactory(DefaultMediaSourceFactory(context)))
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -265,11 +272,20 @@ class PlayerEngine(
         }
     }
 
-    /** Audio only while nothing is on screen: the video track is not even downloaded. */
-    fun setVideoEnabled(enabled: Boolean) {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
-            .build()
+    /**
+     * Called as the app leaves and returns to the screen. After a while out of sight the video
+     * drops to its smallest size to save data. The sound is never touched.
+     */
+    fun setOnScreen(onScreen: Boolean) {
+        unwatchedJob?.cancel()
+        if (onScreen) {
+            videoUnwatched = false
+        } else {
+            unwatchedJob = scope.launch {
+                delay(UNWATCHED_AFTER_MS)
+                videoUnwatched = true
+            }
+        }
     }
 
     fun selectQuality(quality: Quality?) {
@@ -356,7 +372,8 @@ class PlayerEngine(
     /** Keeps what the list already knew when the extraction does not report it. */
     private fun merge(listed: Video, extracted: Video) = extracted.copy(
         thumbnail = extracted.thumbnail.ifEmpty { listed.thumbnail },
-        uploaded = extracted.uploaded.ifEmpty { listed.uploaded }
+        uploaded = extracted.uploaded.ifEmpty { listed.uploaded },
+        uploadedAtMs = extracted.uploadedAtMs.takeIf { it > 0 } ?: listed.uploadedAtMs
     )
 
     private fun saveProgress(position: Long = player.currentPosition) {
@@ -477,5 +494,6 @@ class PlayerEngine(
         const val SAVE_EVERY_MS = 5_000L
         const val RESTART_AFTER_MS = 5_000L
         const val RETRY_PROGRESS_MS = 10_000L
+        const val UNWATCHED_AFTER_MS = 20_000L
     }
 }

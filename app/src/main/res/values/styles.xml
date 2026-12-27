@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.WTube" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/space</item>
+        <item name="android:windowBackground">@color/graphite</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:colorAccent">#22D3EE</item>
+        <item name="android:colorAccent">#FF5436</item>
     </style>
 </resources>

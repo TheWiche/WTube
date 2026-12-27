@@ -1,18 +1,20 @@
 package com.wtube.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,11 +30,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.wtube.app.data.Channel
@@ -52,27 +54,40 @@ fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Padding
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(16.dp).glass(CircleShape).padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Panel)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Search, null, tint = Cyan)
-            Spacer(Modifier.width(10.dp))
+            Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = Muted)
             BasicTextField(
                 value = state.text,
                 onValueChange = vm::typeSearch,
-                modifier = Modifier.weight(1f).focusRequester(requester),
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp).focusRequester(requester),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
-                cursorBrush = SolidColor(Cyan),
+                cursorBrush = SolidColor(Ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit(state.text) }),
                 decorationBox = { field ->
-                    if (state.text.isEmpty()) Text("Buscar vídeos o canales", color = Muted)
-                    field()
+                    Box {
+                        if (state.text.isEmpty()) {
+                            Text("Buscar vídeos o canales", style = MaterialTheme.typography.bodyLarge, color = Muted)
+                        }
+                        field()
+                    }
                 }
             )
             if (state.text.isNotEmpty()) {
-                Icon(Icons.Rounded.Close, "Borrar", Modifier.clickable { vm.typeSearch("") }, tint = Muted)
+                Icon(
+                    Icons.Rounded.Close,
+                    "Borrar",
+                    Modifier.size(22.dp).clip(CircleShape).clickable { vm.typeSearch("") },
+                    tint = Muted
+                )
             }
         }
 
@@ -80,15 +95,15 @@ fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Padding
             if (state.submitted.isEmpty()) {
                 items(state.suggestions) { suggestion ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { submit(suggestion) }.padding(horizontal = 24.dp, vertical = 14.dp),
+                        Modifier.fillMaxWidth().clickable { submit(suggestion) }.padding(horizontal = 20.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Search, null, tint = Muted)
-                        Text(suggestion, Modifier.weight(1f).padding(horizontal = 16.dp))
+                        Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = Muted)
+                        Text(suggestion, Modifier.weight(1f).padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyLarge)
                         Icon(
                             Icons.Rounded.NorthWest,
                             "Completar",
-                            Modifier.clickable { vm.typeSearch(suggestion) },
+                            Modifier.size(20.dp).clip(CircleShape).clickable { vm.typeSearch(suggestion) },
                             tint = Muted
                         )
                     }
@@ -97,7 +112,11 @@ fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Padding
                 items(state.channels, key = { it.url }) { ChannelRow(it, actions) }
                 items(state.videos, key = { it.id }) { VideoRow(it, actions, progress[it.id] ?: 0f) }
                 if (state.loading) {
-                    item { Row(Modifier.fillMaxWidth().padding(24.dp)) { Spacer(Modifier.weight(1f)); OrbitLoader(); Spacer(Modifier.weight(1f)) } }
+                    if (state.videos.isEmpty()) {
+                        items(5) { RowSkeleton() }
+                    } else {
+                        item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { Spinner() } }
+                    }
                 } else if (state.next != null) {
                     item { LaunchedEffect(state.next) { vm.searchMore() } }
                 } else if (state.videos.isEmpty() && state.channels.isEmpty()) {
@@ -111,19 +130,17 @@ fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Padding
 }
 
 @Composable
-fun ChannelRow(channel: Channel, actions: VideoActions) {
+private fun ChannelRow(channel: Channel, actions: VideoActions) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .glass(MaterialTheme.shapes.large)
             .clickable { actions.openChannel(channel.url, channel.name) }
-            .padding(14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(channel.avatar, channel.name, 52.dp)
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(channel.name, fontWeight = FontWeight.Bold)
+        Avatar(channel.avatar, channel.name, 56.dp)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(channel.name, style = MaterialTheme.typography.titleSmall)
             if (channel.subscribers >= 0) {
                 Text(
                     "${formatCount(channel.subscribers)} suscriptores",

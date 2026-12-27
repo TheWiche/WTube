@@ -23,8 +23,34 @@ fun formatCount(count: Long): String = when {
 private fun short(value: Double): String =
     if (value >= 10) "${value.toInt()}" else String.format(Locale.getDefault(), "%.1f", value).removeSuffix(",0").removeSuffix(".0")
 
-fun Video.byline(): String = listOf(
-    channel,
+/**
+ * "hace 3 días". YouTube's own texts arrive in English here, so they are rebuilt from the date.
+ */
+fun ago(atMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val minute = 60L
+    val hour = 60 * minute
+    val day = 24 * hour
+    val seconds = (nowMs - atMs) / 1000
+    fun say(count: Long, one: String, many: String) = "hace $count ${if (count == 1L) one else many}"
+    return when {
+        seconds < minute -> "hace un momento"
+        seconds < hour -> "hace ${seconds / minute} min"
+        seconds < day -> "hace ${seconds / hour} h"
+        seconds < 7 * day -> say(seconds / day, "día", "días")
+        seconds < 28 * day -> say(seconds / (7 * day), "semana", "semanas")
+        seconds < 365 * day -> say((seconds / (30 * day)).coerceAtLeast(1), "mes", "meses")
+        else -> say(seconds / (365 * day), "año", "años")
+    }
+}
+
+/** Views and age, the second line under a title. */
+fun Video.facts(): String = listOf(
     if (views >= 0) formatCount(views) + if (live) " viendo" else " vistas" else "",
-    uploaded
+    when {
+        live -> ""
+        uploadedAtMs > 0 -> ago(uploadedAtMs)
+        else -> uploaded
+    }
 ).filter { it.isNotBlank() }.joinToString("  ·  ")
+
+fun Video.byline(): String = listOf(channel, facts()).filter { it.isNotBlank() }.joinToString("  ·  ")
