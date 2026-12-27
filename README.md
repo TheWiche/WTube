@@ -26,6 +26,9 @@ Cómo funciona:
 - Entras en la página de Google dentro de la app (es el único uso de una WebView). WTube no guarda tu
   contraseña: se queda con las cookies de sesión de YouTube, cifradas con una clave del teléfono y fuera de
   las copias de seguridad. La WebView se vacía al terminar.
+- También puedes elegir una cuenta de Google que ya esté en el teléfono, sin escribir la contraseña. Usa un
+  mecanismo de Android sin documentación oficial (`weblogin:`), así que puede no funcionar; la app solo conoce
+  la cuenta que elijas y guarda lo mismo que en el otro caso.
 - Las cookies solo se envían a youtube.com. Los vídeos se siguen pidiendo sin cuenta.
 - «Cerrar sesión» borra las cookies del teléfono. Google sigue considerando abierta esa sesión: para
   anularla del todo, quita el dispositivo en la seguridad de tu cuenta (myaccount.google.com).
