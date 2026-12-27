@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
@@ -120,7 +121,8 @@ class SignInActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted
                     )
-                    AndroidView({ web }, Modifier.weight(1f).fillMaxWidth())
+                    // Without the clip, a web view can paint over what is above it.
+                    AndroidView({ web }, Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 }
             }
         }
