@@ -109,7 +109,7 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
                 Column {
                     TvHeader("Tus listas")
                     Row(
-                        Modifier.padding(start = 6.dp, bottom = 6.dp),
+                        Modifier.padding(start = 6.dp, bottom = 6.dp).menuOnTheLeft(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TvButton("Ver más tarde", Modifier.place(memory, LIBRARY, "later"), Icons.Rounded.BookmarkBorder) {
@@ -184,7 +184,7 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
                     }
                     TvButton(
                         if (confirmClear) "Pulsa otra vez para borrar" else "Borrar historial",
-                        Modifier.padding(start = 6.dp, top = 4.dp).place(memory, LIBRARY, "clear")
+                        Modifier.padding(start = 6.dp, top = 4.dp).menuOnTheLeft().place(memory, LIBRARY, "clear")
                     ) {
                         if (confirmClear) vm.library.clearHistory()
                         confirmClear = !confirmClear
@@ -194,7 +194,7 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
         }
 
         item {
-            Column(Modifier.width(560.dp)) {
+            Column(Modifier.width(560.dp).menuOnTheLeft()) {
                 TvHeader("Ajustes", Modifier.padding(top = 10.dp))
                 fun yes(value: Boolean) = if (value) "Sí" else "No"
                 if (account != null) {
@@ -251,7 +251,7 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
 private fun AccountPanel(account: Account?, modifier: Modifier, onSignIn: () -> Unit, onSignOut: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     Row(
-        Modifier.width(640.dp).clip(RoundedCornerShape(14.dp)).background(Panel).padding(18.dp),
+        Modifier.width(640.dp).clip(RoundedCornerShape(14.dp)).background(Panel).padding(18.dp).menuOnTheLeft(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (account != null) Avatar(account.profile.avatar, account.profile.name, 52.dp)

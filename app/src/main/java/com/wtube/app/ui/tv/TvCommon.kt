@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,13 +33,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -50,7 +52,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -66,9 +67,7 @@ import com.wtube.app.ui.Thumbnail
 import com.wtube.app.ui.VideoActions
 import com.wtube.app.ui.byline
 import com.wtube.app.ui.facts
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Room left at the edges: many televisions cut off the outermost part of the picture. */
 val TvEdgeX = 40.dp
@@ -172,6 +171,22 @@ fun Modifier.place(memory: FocusMemory, screen: String, key: String, first: Bool
  */
 fun Modifier.ignoreHeldKey(): Modifier = onPreviewKeyEvent { it.isHeldConfirm() }
 
+/** The menu at the side of the screens; there is none in the player. */
+val LocalSideMenu = staticCompositionLocalOf<FocusRequester?> { null }
+
+/**
+ * For a row of things: leaving it leftwards goes to the menu. Rows do not line up to the pixel,
+ * so from the start of one, the search for what lies to the left would otherwise drop onto a card
+ * further down that begins a little earlier.
+ */
+@Composable
+fun Modifier.menuOnTheLeft(): Modifier {
+    val menu = LocalSideMenu.current ?: return this
+    return focusProperties {
+        onExit = { if (requestedFocusDirection == FocusDirection.Left) runCatching { menu.requestFocus() } }
+    }.focusGroup()
+}
+
 fun KeyEvent.isConfirm(): Boolean = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
 
 private fun KeyEvent.isHeldConfirm(): Boolean = isConfirm() && nativeKeyEvent.repeatCount > 0
@@ -256,9 +271,8 @@ fun TvVideoCard(
     var focused by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "focus")
-    val scope = rememberCoroutineScope()
-    val holdMs = LocalViewConfiguration.current.longPressTimeoutMillis
-    val held = remember { Held() }
+    // OK went down on this card and has not been let go.
+    var pressed by remember { mutableStateOf(false) }
     Column(
         modifier
             .zIndex(if (focused) 1f else 0f)
@@ -268,22 +282,24 @@ fun TvVideoCard(
             }
             .onFocusChanged {
                 focused = it.isFocused
-                if (!it.isFocused) held.release()
+                if (!it.isFocused) pressed = false
             }
-            // OK is handled here rather than by the click below: the menu it opens takes the
-            // button's release, which would leave the card believing OK is still held.
+            // OK is handled here rather than by the click below. Held, the system repeats the press,
+            // and that opens the menu: a timer of our own would also open it on a short press
+            // whenever the app is too busy to see the release in time.
             .onPreviewKeyEvent { event ->
                 if (!event.isConfirm()) return@onPreviewKeyEvent false
+                val key = event.nativeKeyEvent
                 if (event.type == KeyEventType.KeyDown) {
-                    if (event.nativeKeyEvent.repeatCount == 0) {
-                        held.job = scope.launch {
-                            delay(holdMs)
-                            held.job = null
-                            menu = true
-                        }
+                    if (key.repeatCount == 0) {
+                        pressed = true
+                    } else if (pressed) {
+                        pressed = false
+                        menu = true
                     }
-                } else if (held.release()) {
-                    actions.open(video)
+                } else if (pressed) {
+                    pressed = false
+                    if (!key.isCanceled) actions.open(video)
                 }
                 true
             }
@@ -329,19 +345,6 @@ fun TvVideoCard(
             onDispose { onMenu(false) }
         }
         TvMenu(video, actions) { menu = false }
-    }
-}
-
-/** OK pressed and not yet let go: still a click, until it has been held long enough. */
-private class Held {
-    var job: Job? = null
-
-    /** True when the press was still short, so it counts as a click. */
-    fun release(): Boolean {
-        val short = job != null
-        job?.cancel()
-        job = null
-        return short
     }
 }
 
@@ -408,7 +411,7 @@ fun TvMessage(
     modifier: Modifier = Modifier,
     onAction: () -> Unit = {}
 ) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp).menuOnTheLeft(), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = Muted)

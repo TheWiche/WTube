@@ -124,6 +124,8 @@ fun TvPlayer(vm: AppViewModel, now: NowPlaying, actions: VideoActions, onLeave: 
     var cardMenu by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var banner by remember { mutableStateOf(true) }
+    // The press of OK in course began on the bare picture.
+    var onPicture by remember { mutableStateOf(false) }
     val catcher = remember { FocusRequester() }
 
     fun show(on: Landing) {
@@ -190,9 +192,15 @@ fun TvPlayer(vm: AppViewModel, now: NowPlaying, actions: VideoActions, onLeave: 
                 if (media != null) {
                     if (down) media()
                     true
+                } else if (!event.isConfirm()) {
+                    false
+                } else if (down && repeat == 0) {
+                    onPicture = !controls
+                    false
                 } else {
-                    // Holding OK must not press again and again.
-                    event.isConfirm() && repeat > 0
+                    // It brought the controls up, and ends there: otherwise holding it or letting
+                    // go would also press the button the remote has just landed on.
+                    onPicture
                 }
             }
     ) {
@@ -454,7 +462,8 @@ private fun SeekBar(
                     when {
                         event.key == Key.DirectionLeft -> seek(-1, event.nativeKeyEvent.repeatCount)
                         event.key == Key.DirectionRight -> seek(1, event.nativeKeyEvent.repeatCount)
-                        event.isConfirm() -> vm.engine.togglePlay()
+                        // Once for each press, however long it is held.
+                        event.isConfirm() -> if (event.nativeKeyEvent.repeatCount == 0) vm.engine.togglePlay()
                         else -> return@onKeyEvent false
                     }
                     true

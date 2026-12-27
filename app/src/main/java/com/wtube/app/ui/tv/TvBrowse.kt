@@ -93,6 +93,7 @@ fun TvHome(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
     TvGrid(grid) {
         full("tabs") {
             LazyRow(
+                modifier = Modifier.menuOnTheLeft(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
             ) {
@@ -175,7 +176,9 @@ fun TvSearch(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
         if (typing) {
             state.suggestions.forEach { suggestion ->
                 full("suggestion:$suggestion") {
-                    TvLine(suggestion, Modifier.width(520.dp), icon = Icons.Rounded.Search) { submit(suggestion) }
+                    TvLine(suggestion, Modifier.width(520.dp).menuOnTheLeft(), icon = Icons.Rounded.Search) {
+                        submit(suggestion)
+                    }
                 }
             }
         } else {
@@ -222,7 +225,7 @@ private fun SearchField(vm: AppViewModel, modifier: Modifier, onSubmit: (String)
     val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.menuOnTheLeft(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
                 .width(520.dp)
@@ -289,7 +292,9 @@ private fun SearchField(vm: AppViewModel, modifier: Modifier, onSubmit: (String)
 private fun ChannelLine(channel: Channel, modifier: Modifier, actions: VideoActions) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier
+        Modifier
+            .menuOnTheLeft()
+            .then(modifier)
             .width(520.dp)
             .onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(14.dp))
@@ -326,7 +331,7 @@ fun TvChannel(vm: AppViewModel, target: Screen.ChannelView, actions: VideoAction
 
     TvGrid(grid) {
         full("header") {
-            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(vertical = 8.dp).menuOnTheLeft(), verticalAlignment = Alignment.CenterVertically) {
                 val channel = page?.channel ?: Channel(target.url, target.name)
                 Avatar(channel.avatar, channel.name, 72.dp)
                 Column(Modifier.padding(horizontal = 16.dp)) {
@@ -437,6 +442,7 @@ private fun LazyGridScope.full(key: String, content: @Composable () -> Unit) {
 @Composable
 fun <T> TvShelf(items: List<T>, key: (T) -> Any, content: @Composable (Int, T) -> Unit) {
     LazyRow(
+        modifier = Modifier.menuOnTheLeft(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
     ) {
@@ -447,7 +453,7 @@ fun <T> TvShelf(items: List<T>, key: (T) -> Any, content: @Composable (Int, T) -
 /** The end of a grid with more pages: asks for the next one when it comes into view. */
 @Composable
 private fun TvMore(shown: Int, failed: Boolean, loadMore: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(16.dp).menuOnTheLeft(), Alignment.Center) {
         if (failed) {
             TvButton("No se pudo cargar más. Reintentar", onClick = loadMore)
         } else {

@@ -102,6 +102,8 @@ private fun Browse(
     Arrival(memory, screen.key)
     BackHandler(enabled = vm.backStack.size > 1) { vm.back() }
 
+    // The menu's item for the section being shown.
+    val menu = remember { FocusRequester() }
     Row(
         Modifier.fillMaxSize().onPreviewKeyEvent {
             // Once the remote moves, a screen still loading no longer grabs it.
@@ -113,8 +115,8 @@ private fun Browse(
             false
         }
     ) {
-        Rail(vm, playing)
-        CompositionLocalProvider(LocalBringIntoViewSpec provides TvScroll) {
+        Rail(vm, playing, menu)
+        CompositionLocalProvider(LocalBringIntoViewSpec provides TvScroll, LocalSideMenu provides menu) {
             Box(
                 Modifier
                     .weight(1f)
@@ -139,10 +141,9 @@ private fun Browse(
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Rail(vm: AppViewModel, playing: NowPlaying?) {
+private fun Rail(vm: AppViewModel, playing: NowPlaying?, selected: FocusRequester) {
     val current = vm.backStack.lastOrNull { it.isTab }
     val focus = LocalFocusManager.current
-    val selected = remember { FocusRequester() }
 
     fun go(target: Screen) {
         if (vm.screen == target) focus.moveFocus(FocusDirection.Right) else vm.navigate(target)
