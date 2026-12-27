@@ -350,12 +350,13 @@ class PlayerEngine(
         accountJob?.cancel()
         tracking = null
         val current = _now.value ?: return
-        val stream = current.stream ?: return
         if (player.mediaItemCount > player.currentMediaItemIndex + 1) {
             player.removeMediaItems(player.currentMediaItemIndex + 1, player.mediaItemCount)
         }
         _preloadedId.value = null
-        _upNext.value = candidates(stream)
+        // A video that failed, or is still loading, has nothing of its own to offer.
+        _upNext.value = current.stream?.let(::candidates).orEmpty()
+        if (current.stream == null) return
         prepareNext()
         followAccount(current.video.id)
     }
@@ -370,8 +371,9 @@ class PlayerEngine(
         if (accounts.current.value == null) return
         accountJob = scope.launch {
             launch {
+                val since = accounts.mark()
                 val info = quietly { accounts.use { it.watch(id) } } ?: return@launch
-                accounts.noteWatch(id, info)
+                accounts.noteWatch(id, info, since)
                 if (_now.value?.video?.id == id) applyRelated(info.related)
             }
             if (!settings.syncHistory) return@launch

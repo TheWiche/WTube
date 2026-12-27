@@ -282,8 +282,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         collections[browseId] = old.copy(loading = true, error = null)
         collectionJobs += viewModelScope.launch {
             collections[browseId] = try {
+                val since = accounts.mark()
                 val page = accounts.use { it.feed(browseId) } ?: return@launch
-                noteIfWatchLater(browseId, page.videos)
+                noteIfWatchLater(browseId, page.videos, since)
                 CollectionState(page.videos, page.next, loading = false)
             } catch (e: CancellationException) {
                 throw e
@@ -300,26 +301,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (state.loading) return
         collections[browseId] = state.copy(loading = true, moreFailed = false)
         collectionJobs += viewModelScope.launch {
+            val since = accounts.mark()
             val page = morePages(state.videos, first)
             collections[browseId] = if (page == null) {
                 state.copy(loading = false, moreFailed = true)
             } else {
-                noteIfWatchLater(browseId, page.first)
+                noteIfWatchLater(browseId, page.first, since)
                 CollectionState(state.videos + page.first, page.second, loading = false)
             }
         }
     }
 
-    private fun noteIfWatchLater(browseId: String, videos: List<Video>) {
-        if (browseId == "VL" + YouTubeAccount.WATCH_LATER) accounts.noteWatchLater(videos.map { it.id })
+    private fun noteIfWatchLater(browseId: String, videos: List<Video>, since: Long) {
+        if (browseId == "VL" + YouTubeAccount.WATCH_LATER) accounts.noteWatchLater(videos.map { it.id }, since)
     }
 
     fun loadAccountLists() {
         if (accounts.current.value == null || listsJob?.isActive == true) return
         listsJob = viewModelScope.launch {
             accounts.refresh()
+            val since = accounts.mark()
             val channels = quietlyRead { accounts.use { it.channels() } }
-            channels?.let(accounts::noteChannels)
+            channels?.let { accounts.noteChannels(it, since) }
             val playlists = quietlyRead { accounts.use { it.playlists() } }
             accountLists = AccountLists(
                 channels ?: accountLists.channels,

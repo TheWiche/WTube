@@ -61,10 +61,13 @@ class Accounts(
 
     /** A button that was pressed and that YouTube has not answered yet. */
     private class Pending(var confirmed: Boolean) {
-        var wanted = confirmed
         var latest = 0
         var inFlight = 0
     }
+
+    /** Counts accepted changes: a list asked for before one of them must not undo it. */
+    private var clock = 0L
+    private val changedAt = HashMap<String, Long>()
 
     private val pending = HashMap<String, Pending>()
     private val sending = Mutex()
@@ -113,22 +116,25 @@ class Accounts(
         if (!watchLaterLoaded) quietly { loadWatchLater() }
     }
 
-    fun noteWatch(videoId: String, info: WatchInfo) {
-        info.liked?.let { liked -> learn(likeKey(videoId), liked) { showLiked(videoId, it) } }
+    /** Take this before asking YouTube for something, and hand it to the `note` function. */
+    fun mark(): Long = clock
+
+    fun noteWatch(videoId: String, info: WatchInfo, since: Long) {
+        info.liked?.let { liked -> learn(likeKey(videoId), liked, since) { showLiked(videoId, it) } }
         val channel = info.channelId
         val subscribed = info.subscribed
         if (channel != null && subscribed != null) {
-            learn(subscriptionKey(channel), subscribed) { showSubscribed(channel, it) }
+            learn(subscriptionKey(channel), subscribed, since) { showSubscribed(channel, it) }
         }
     }
 
-    fun noteChannels(channels: List<Channel>) {
+    fun noteChannels(channels: List<Channel>, since: Long) {
         channels.mapNotNull { YouTubeAccount.channelId(it.url) }
-            .forEach { id -> learn(subscriptionKey(id), true) { showSubscribed(id, it) } }
+            .forEach { id -> learn(subscriptionKey(id), true, since) { showSubscribed(id, it) } }
     }
 
-    fun noteWatchLater(ids: List<String>) {
-        ids.forEach { id -> learn(watchLaterKey(id), true) { showWatchLater(id, it) } }
+    fun noteWatchLater(ids: List<String>, since: Long) {
+        ids.forEach { id -> learn(watchLaterKey(id), true, since) { showWatchLater(id, it) } }
     }
 
     fun setLiked(videoId: String, liked: Boolean) = change(
@@ -159,8 +165,12 @@ class Accounts(
     private fun showWatchLater(videoId: String, value: Boolean) =
         _watchLater.update { if (value) it + videoId else it - videoId }
 
-    /** What YouTube says, unless a newer press is still on its way there. */
-    private fun learn(key: String, value: Boolean, show: (Boolean) -> Unit) {
+    /**
+     * What YouTube says, unless it was asked before a change it has accepted since, or a newer press
+     * is still on its way there.
+     */
+    private fun learn(key: String, value: Boolean, since: Long, show: (Boolean) -> Unit) {
+        if ((changedAt[key] ?: 0) > since) return
         val waiting = pending[key]
         if (waiting != null) waiting.confirmed = value else show(value)
     }
@@ -181,12 +191,14 @@ class Accounts(
         val entry = pending.getOrPut(key) { Pending(before) }
         val number = ++entry.latest
         entry.inFlight++
-        entry.wanted = after
         show(after)
         scope.launch {
             try {
                 sending.withLock {
-                    if (_current.value?.api === api && use(send) != null) entry.confirmed = after
+                    if (_current.value?.api === api && use(send) != null) {
+                        entry.confirmed = after
+                        changedAt[key] = ++clock
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -212,6 +224,7 @@ class Accounts(
         profileLoaded = false
         watchLaterLoaded = false
         pending.clear()
+        changedAt.clear()
         _current.value = null
         _watchLater.value = emptySet()
         _subscribed.value = emptyMap()
@@ -257,15 +270,16 @@ class Accounts(
     }
 
     private suspend fun loadWatchLater() {
+        val since = mark()
         val ids = use { it.watchLaterIds() } ?: return
         watchLaterLoaded = true
-        // Buttons pressed while the list was on its way win over it.
+        // Buttons pressed while the list was on its way win over it: what they show stays.
+        val shown = _watchLater.value
+        val newer = pending.keys + changedAt.filterValues { it > since }.keys
         _watchLater.value = ids.toMutableSet().apply {
-            pending.forEach { (key, entry) ->
-                if (key.startsWith("later:")) {
-                    val id = key.removePrefix("later:")
-                    if (entry.wanted) add(id) else remove(id)
-                }
+            newer.filter { it.startsWith("later:") }.forEach { key ->
+                val id = key.removePrefix("later:")
+                if (id in shown) add(id) else remove(id)
             }
         }
     }
