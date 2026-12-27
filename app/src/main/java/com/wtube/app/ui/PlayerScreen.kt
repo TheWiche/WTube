@@ -721,6 +721,7 @@ private fun PlayerSheet(vm: AppViewModel, sheet: Sheet?, onDismiss: () -> Unit) 
     val qualities by engine.qualities.collectAsState()
     val quality by engine.quality.collectAsState()
     val state by engine.state.collectAsState()
+    val now by engine.now.collectAsState()
     val sleepAt by engine.sleepAtMs.collectAsState()
 
     // Fully open from the start; half open hides the last options.
@@ -734,6 +735,16 @@ private fun PlayerSheet(vm: AppViewModel, sheet: Sheet?, onDismiss: () -> Unit) 
             when (sheet) {
                 Sheet.QUALITY -> {
                     item { SectionHeader("Calidad" + if (state.videoHeight > 0) " · ahora ${state.videoHeight}p" else "") }
+                    if (now?.lowered == true) {
+                        item {
+                            Text(
+                                "Las calidades altas fallaron en este vídeo.",
+                                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted
+                            )
+                        }
+                    }
                     item { Option("Automática", quality == null) { choose { engine.selectQuality(null) } } }
                     items(qualities) { option ->
                         Option(option.label, quality == option) { choose { engine.selectQuality(option) } }

@@ -1,6 +1,7 @@
 package com.wtube.app
 
 import com.wtube.app.data.YouTubeRepository
+import com.wtube.app.data.qualityOf
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.runBlocking
@@ -38,6 +39,31 @@ class LivePlaybackTest {
                 }
             }
         }
+    }
+
+    /** The files the player asks for piece by piece, in every size the video has. */
+    @Test
+    fun separateFilesReachTheHighestQuality() = runBlocking {
+        assumeTrue(System.getenv("WTUBE_LIVE_TESTS") == "1")
+        // Big Buck Bunny: 4K at 60 frames a second.
+        val adaptive = YouTubeRepository().stream("aqz-KE-bpKQ").adaptive!!
+        println("sizes: " + adaptive.video.map { "${qualityOf(it.width, it.height)}p${it.fps} ${it.codecs}" })
+        val best = adaptive.video.filter { it.codecs.startsWith("vp") }
+            .maxBy { qualityOf(it.width, it.height) * 1000 + it.fps }
+        assertEquals(2160, qualityOf(best.width, best.height))
+
+        // The index, then pieces far into the file, now and again after a while.
+        fun pieces() = listOf(
+            status(best.url, "bytes=${best.indexRange}").first,
+            status(best.url, "bytes=60000000-60100000").first,
+            status(adaptive.audio.url, "bytes=${adaptive.audio.indexRange}").first,
+            status(adaptive.audio.url, "bytes=5000000-5100000").first
+        )
+        val now = pieces()
+        Thread.sleep(100_000)
+        val later = pieces()
+        println("now $now, after 100s $later")
+        assertEquals(List(8) { 206 }, now + later)
     }
 
     @Test

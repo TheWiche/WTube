@@ -34,7 +34,9 @@ data class PlayableStream(
     val related: List<Video>,
     val subscribers: Long,
     val likes: Long,
-    val description: String
+    val description: String,
+    /** Every size the video has, as separate files. Null for live videos. */
+    val adaptive: Adaptive? = null
 )
 
 data class SearchPage(val videos: List<Video>, val channels: List<Channel>, val next: Any?)

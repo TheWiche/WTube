@@ -24,6 +24,8 @@ import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -100,7 +102,8 @@ class YouTubeRepository(language: String = "es", country: String = "CO") {
             .firstOrNull()
         val audio = info.audioStreams
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
-            .maxByOrNull { it.averageBitrate }
+            // The video's own language before any dub.
+            .minWithOrNull(compareBy<AudioStream>({ !it.isOriginal() }, { -it.averageBitrate }))
         return PlayableStream(
             video = video,
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
@@ -109,9 +112,56 @@ class YouTubeRepository(language: String = "es", country: String = "CO") {
             related = info.relatedItems.videos(),
             subscribers = info.uploaderSubscriberCount,
             likes = info.likeCount,
-            description = info.description?.content.orEmpty()
+            description = info.description?.content.orEmpty(),
+            adaptive = if (live) null else adaptive(info)
         )
     }
+
+    /** The files with an index, the ones that can be asked for piece by piece. */
+    private fun adaptive(info: StreamInfo): Adaptive? {
+        val video = info.videoOnlyStreams.mapNotNull {
+            val mimeType = it.format?.mimeType
+            val indexed = it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl &&
+                it.initEnd > 0 && it.indexEnd > it.indexStart && it.indexStart > 0
+            if (!indexed || mimeType == null || it.codec.isNullOrEmpty() || it.width <= 0 || it.height <= 0) null
+            else Track(
+                id = it.itag.toString(),
+                url = it.content,
+                mimeType = mimeType,
+                codecs = it.codec.orEmpty(),
+                bitrate = it.bitrate,
+                initRange = "${it.initStart}-${it.initEnd}",
+                indexRange = "${it.indexStart}-${it.indexEnd}",
+                width = it.width,
+                height = it.height,
+                fps = it.fps
+            )
+        }
+        val audio = info.audioStreams.mapNotNull {
+            val mimeType = it.format?.mimeType
+            val indexed = it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl &&
+                it.initEnd > 0 && it.indexEnd > it.indexStart && it.indexStart > 0
+            if (!indexed || mimeType == null || it.codec.isNullOrEmpty()) null
+            else Track(
+                id = "${it.itag}-${it.audioTrackId.orEmpty()}",
+                url = it.content,
+                mimeType = mimeType,
+                codecs = it.codec.orEmpty(),
+                bitrate = it.bitrate,
+                initRange = "${it.initStart}-${it.initEnd}",
+                indexRange = "${it.indexStart}-${it.indexEnd}",
+                sampleRate = it.itagItem?.sampleRate?.takeIf { rate -> rate > 0 } ?: 48_000,
+                channels = it.itagItem?.audioChannels?.takeIf { count -> count > 0 } ?: 2,
+                original = it.isOriginal(),
+                evened = it.itagItem?.isDrc == true
+            )
+        }
+        val sound = bestAudio(audio) ?: return null
+        val durationMs = info.duration * 1000
+        return if (video.isEmpty() || durationMs <= 0) null else Adaptive(durationMs, video, sound)
+    }
+
+    private fun AudioStream.isOriginal() = audioTrackType == null || audioTrackType == AudioTrackType.ORIGINAL
 
     suspend fun suggestions(query: String): List<String> = io {
         youtube.suggestionExtractor.suggestionList(query)

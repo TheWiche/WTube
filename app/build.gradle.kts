@@ -18,8 +18,8 @@ android {
         applicationId = "com.wtube.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 6
+        versionName = "0.4.0"
     }
 
     signingConfigs {
@@ -78,6 +78,7 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
 

@@ -49,13 +49,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wtube.app.Settings
 import com.wtube.app.BuildConfig
 import com.wtube.app.account.Account
 import com.wtube.app.data.Channel
 import com.wtube.app.data.account.YouTubeAccount
 import com.wtube.app.data.Takeout
 
-private val QUALITY_LIMITS = listOf(0, 1080, 720, 480, 360)
+private val QUALITY_LIMITS = listOf(0, Settings.HIGHEST_QUALITY, 1080, 720, 480, 360)
 
 @Composable
 fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingValues) {
@@ -206,8 +207,12 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
                 vm.engine::setAutoplay
             )
             SettingRow(
-                "Calidad máxima",
-                if (vm.settings.maxQuality == 0) "Automática" else "${vm.settings.maxQuality}p"
+                "Calidad por defecto",
+                when (val quality = vm.settings.maxQuality) {
+                    0 -> "Automática"
+                    Settings.HIGHEST_QUALITY -> "La más alta"
+                    else -> "Hasta ${quality}p"
+                }
             ) {
                 val index = QUALITY_LIMITS.indexOf(vm.settings.maxQuality)
                 vm.settings.maxQuality = QUALITY_LIMITS[(index + 1) % QUALITY_LIMITS.size]

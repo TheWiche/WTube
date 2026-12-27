@@ -6,6 +6,10 @@ Reproductor de vídeos de YouTube para Android, nativo y sin anuncios. La cuenta
 
 - Inicio, tendencias, categorías, búsqueda con sugerencias y páginas de canal.
 - Reproductor propio (Media3/ExoPlayer) con calidad, velocidad, pantalla completa, ventana flotante y reproductor mini.
+- Todas las calidades que tenga el vídeo, hasta 4K y 60 fotogramas, si el teléfono puede decodificarlas. La
+  automática no pasa de la resolución de la pantalla; en el menú del reproductor o en Ajustes («Calidad por
+  defecto») se puede pedir más. Los vídeos en directo y los casos en que esto falle usan la lista HLS de
+  YouTube, que llega a 1080p.
 - Audio en segundo plano y con la pantalla apagada, con controles en la notificación. Al rato de no
   mirarse, el vídeo baja a la calidad mínima para gastar menos datos y vuelve al regresar.
 - Precarga el siguiente vídeo para que empiece al instante.
@@ -26,9 +30,6 @@ Cómo funciona:
 - Entras en la página de Google dentro de la app (es el único uso de una WebView). WTube no guarda tu
   contraseña: se queda con las cookies de sesión de YouTube, cifradas con una clave del teléfono y fuera de
   las copias de seguridad. La WebView se vacía al terminar.
-- También puedes elegir una cuenta de Google que ya esté en el teléfono, sin escribir la contraseña. Usa un
-  mecanismo de Android sin documentación oficial (`weblogin:`), así que puede no funcionar; la app solo conoce
-  la cuenta que elijas y guarda lo mismo que en el otro caso.
 - Las cookies solo se envían a youtube.com. Los vídeos se siguen pidiendo sin cuenta.
 - «Cerrar sesión» borra las cookies del teléfono. Google sigue considerando abierta esa sesión: para
   anularla del todo, quita el dispositivo en la seguridad de tu cuenta (myaccount.google.com).

@@ -25,7 +25,7 @@ class Settings(context: Context) {
             prefs.edit().putBoolean("background", value).apply()
         }
 
-    /** Highest quality picked automatically; 0 means no limit. */
+    /** Highest quality picked automatically; 0 means the screen's, [HIGHEST_QUALITY] always the video's best. */
     private var maxQualityState by mutableStateOf(prefs.getInt("maxQuality", 0))
     var maxQuality: Int
         get() = maxQualityState
@@ -54,4 +54,8 @@ class Settings(context: Context) {
     var askedNotifications: Boolean
         get() = prefs.getBoolean("askedNotifications", false)
         set(value) = prefs.edit().putBoolean("askedNotifications", value).apply()
+
+    companion object {
+        const val HIGHEST_QUALITY = -1
+    }
 }

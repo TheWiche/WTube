@@ -1,5 +1,6 @@
 package com.wtube.app.player
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -17,7 +18,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -27,9 +35,14 @@ import com.wtube.app.Settings
 import com.wtube.app.account.Accounts
 import com.wtube.app.data.Library
 import com.wtube.app.data.PlayableStream
+import com.wtube.app.data.Track
 import com.wtube.app.data.Video
 import com.wtube.app.data.YouTubeRepository
 import com.wtube.app.data.account.WatchTracker
+import com.wtube.app.data.dashManifest
+import com.wtube.app.data.ladder
+import com.wtube.app.data.qualityLabel
+import com.wtube.app.data.qualityOf
 import com.wtube.app.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +62,9 @@ import kotlinx.coroutines.withContext
 data class NowPlaying(
     val video: Video,
     val stream: PlayableStream? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Its higher sizes exist but failed to play, so it plays without them. */
+    val lowered: Boolean = false
 ) {
     val loading: Boolean get() = stream == null && error == null
 }
@@ -82,9 +97,28 @@ class PlayerEngine(
     private var videoUnwatched = false
     private var unwatchedJob: Job? = null
 
-    val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setTrackSelector(DefaultTrackSelector(context, QuietSelectionFactory { videoUnwatched }))
-        .setMediaSourceFactory(MergingFactory(DefaultMediaSourceFactory(context)))
+    /** The quality asked for by hand, or [HIGHEST_LABEL]. Read by the player's own thread. */
+    @Volatile
+    private var wantedLabel: String? = null
+
+    /** Highest quality the automatic choice may take. Read by the player's own thread. */
+    @Volatile
+    private var automaticLimit = Int.MAX_VALUE
+
+    private val screenQuality = Util.getCurrentDisplayModeSize(context).let { qualityOf(it.x, it.y) }
+
+    /** Videos whose separate files failed: they play from the HLS playlist, which stops at 1080p. */
+    private val noSeparateFiles = HashSet<String>()
+
+    val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        .setTrackSelector(
+            DefaultTrackSelector(
+                context,
+                VideoSelectionFactory({ videoUnwatched }, { wantedLabel }, { automaticLimit })
+            )
+        )
+        .setMediaSourceFactory(SourceFactory(context, DefaultMediaSourceFactory(context)))
+        .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(context)).build())
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -152,6 +186,10 @@ class PlayerEngine(
 
     init {
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(PRELOAD_US)
+        // Otherwise sizes above the screen's are never selected, not even by hand.
+        player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon().clearViewportSizeConstraints().build()
+        applyQuality()
         player.addListener(Listener())
         scope.launch {
             while (isActive) {
@@ -193,7 +231,7 @@ class PlayerEngine(
                 val stream = youtube.stream(video.id)
                 val item = mediaItem(stream) ?: error("Este vídeo no tiene un formato compatible")
                 queued[video.id] = stream
-                _now.value = NowPlaying(merge(video, stream.video), stream)
+                _now.value = NowPlaying(merge(video, stream.video), stream, lowered = lowered(stream))
                 player.setMediaItem(item, startMs)
                 player.setPlaybackSpeed(if (stream.video.live) 1f else settings.speed)
                 player.prepare()
@@ -313,31 +351,23 @@ class PlayerEngine(
 
     fun selectQuality(quality: Quality?) {
         _quality.value = quality
-        applyQuality(quality)
+        applyQuality()
     }
 
     private fun resetQuality() {
         _quality.value = null
         _qualities.value = emptyList()
-        applyQuality(null)
+        applyQuality()
     }
 
-    private fun applyQuality(quality: Quality?) {
-        val params = player.trackSelectionParameters.buildUpon()
-            .clearVideoSizeConstraints()
-            .setMinVideoSize(0, 0)
-        if (quality != null) {
-            params.setMaxVideoSize(quality.width, quality.height)
-                .setMinVideoSize(quality.width, quality.height)
-        } else if (settings.maxQuality > 0) {
-            // Bound both sides by the long edge of the limit, so vertical videos keep theirs.
-            val longEdge = settings.maxQuality * 16 / 9
-            params.setMaxVideoSize(longEdge, longEdge)
-        }
-        player.trackSelectionParameters = params.build()
+    /** Hands the current choice to the track selection, which reads it for every piece it loads. */
+    private fun applyQuality() {
+        val setting = settings.maxQuality
+        wantedLabel = _quality.value?.label ?: HIGHEST_LABEL.takeIf { setting == Settings.HIGHEST_QUALITY }
+        automaticLimit = if (setting > 0) minOf(setting, screenQuality) else screenQuality
     }
 
-    fun onMaxQualityChanged() = applyQuality(_quality.value)
+    fun onMaxQualityChanged() = applyQuality()
 
     private fun candidates(stream: PlayableStream): List<Video> =
         stream.related.filterNot { it.id in played }
@@ -480,7 +510,13 @@ class PlayerEngine(
                     .setArtworkUri(video.thumbnail.takeIf { it.isNotEmpty() }?.let(Uri::parse))
                     .build()
             )
+        val adaptive = stream.adaptive?.takeUnless { lowered(stream) }
+        val sizes = adaptive?.let { ladder(it.video, ::decodesInHardware) }.orEmpty()
         return when {
+            adaptive != null && sizes.isNotEmpty() -> {
+                val manifest = dashManifest(adaptive.durationMs, sizes, adaptive.audio)
+                builder.setUri(video.url).setMimeType(MimeTypes.APPLICATION_MPD).setTag(Manifest(manifest)).build()
+            }
             stream.hlsUrl != null ->
                 builder.setUri(stream.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()
             stream.videoUrl != null && stream.audioUrl != null ->
@@ -488,6 +524,20 @@ class PlayerEngine(
             else -> null
         }
     }
+
+    /**
+     * Whether this video's separate files are left alone: they failed for it, or for so many videos
+     * that something is wrong with all of them.
+     */
+    private fun lowered(stream: PlayableStream): Boolean =
+        stream.adaptive != null && (stream.video.id in noSeparateFiles || noSeparateFiles.size >= MAX_FAILED_VIDEOS)
+
+    private fun decodesInHardware(track: Track): Boolean = runCatching {
+        val mimeType = MimeTypes.getMediaMimeType(track.codecs) ?: return false
+        MediaCodecUtil.getDecoderInfos(mimeType, false, false).any {
+            it.hardwareAccelerated && it.isVideoSizeAndRateSupportedV21(track.width, track.height, track.fps.toDouble())
+        }
+    }.getOrDefault(false)
 
     /** Keeps what the list already knew when the extraction does not report it. */
     private fun merge(listed: Video, extracted: Video) = extracted.copy(
@@ -518,7 +568,7 @@ class PlayerEngine(
                 playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
                 buffering = player.playbackState == Player.STATE_BUFFERING,
                 ended = player.playbackState == Player.STATE_ENDED,
-                videoHeight = minOf(player.videoSize.width, player.videoSize.height)
+                videoHeight = qualityShown(player.videoSize)
             )
         }
 
@@ -547,7 +597,7 @@ class PlayerEngine(
             played.add(id)
             resetQuality()
             _preloadedId.value = null
-            _now.value = NowPlaying(stream.video, stream)
+            _now.value = NowPlaying(stream.video, stream, lowered = lowered(stream))
             _upNext.value = candidates(stream)
             saveProgress(0)
             followAccount(id)
@@ -567,34 +617,42 @@ class PlayerEngine(
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            _state.update { it.copy(videoHeight = minOf(videoSize.width, videoSize.height)) }
+            _state.update { it.copy(videoHeight = qualityShown(videoSize)) }
         }
+
+        private fun qualityShown(size: VideoSize) =
+            if (size.width > 0 && size.height > 0) qualityOf(size.width, size.height) else 0
 
         override fun onTracksChanged(tracks: Tracks) {
             val found = tracks.groups
                 .filter { it.type == C.TRACK_TYPE_VIDEO }
                 .flatMap { group ->
+                    // The ones the player can move between, which is what the menu offers.
                     (0 until group.length)
-                        .filter { group.isTrackSupported(it) }
+                        .filter { group.isTrackSelected(it) }
                         .map { group.getTrackFormat(it) }
                 }
                 .filter { it.width > 0 && it.height > 0 }
-                .sortedByDescending { it.height }
+                .sortedByDescending { qualityOf(it.width, it.height) * 1000 + it.frameRate.toInt() }
                 .map(::quality)
                 .distinctBy { it.label }
             if (found.isNotEmpty()) _qualities.value = found
         }
 
-        private fun quality(format: Format): Quality {
-            val fps = if (format.frameRate > 30f) format.frameRate.toInt().toString() else ""
-            return Quality("${minOf(format.width, format.height)}p$fps", format.width, format.height)
-        }
+        private fun quality(format: Format) =
+            Quality(qualityLabel(format.width, format.height, format.frameRate), format.width, format.height)
 
         override fun onPlayerError(error: PlaybackException) {
             val current = _now.value ?: return
             Log.w(TAG, "Playback failed for ${current.video.id}", error)
             val position = player.currentPosition
             youtube.forget(current.video.id)
+            val separate = player.currentMediaItem?.localConfiguration?.tag is Manifest
+            if (separate && error.errorCode !in NO_CONNECTION) {
+                noSeparateFiles.add(current.video.id)
+                load(current.video, position)
+                return
+            }
             // YouTube can stop accepting addresses mid-video (NewPipe issue 13824), and they also
             // expire. New ones usually work, so keep asking as long as playback keeps advancing.
             if (retriedId != current.video.id || position > retriedAtMs + RETRY_PROGRESS_MS) {
@@ -609,17 +667,36 @@ class PlayerEngine(
 
     private data class AudioSource(val url: String)
 
-    /** Plays separate video and audio streams together, for videos without HLS. */
-    private class MergingFactory(private val default: DefaultMediaSourceFactory) :
+    private data class Manifest(val xml: String)
+
+    /**
+     * Builds what each item needs: our own DASH manifest, or separate video and audio streams played
+     * together, for videos with neither an index nor HLS.
+     */
+    private class SourceFactory(context: Context, private val default: DefaultMediaSourceFactory) :
         MediaSource.Factory by default {
+        private val dash = DashMediaSource.Factory(DefaultDataSource.Factory(context))
+
         override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-            val audio = mediaItem.localConfiguration?.tag as? AudioSource
-                ?: return default.createMediaSource(mediaItem)
-            return MergingMediaSource(
-                default.createMediaSource(mediaItem),
-                default.createMediaSource(MediaItem.fromUri(audio.url))
-            )
+            val configuration = mediaItem.localConfiguration
+            return when (val tag = configuration?.tag) {
+                is Manifest -> dash.createMediaSource(
+                    DashManifestParser().parse(configuration.uri, tag.xml.byteInputStream()),
+                    mediaItem
+                )
+                is AudioSource -> MergingMediaSource(
+                    default.createMediaSource(mediaItem),
+                    default.createMediaSource(MediaItem.fromUri(tag.url))
+                )
+                else -> default.createMediaSource(mediaItem)
+            }
         }
+    }
+
+    /** A third of the app's memory at most: 4K fills the player's usual buffer with 130 MB. */
+    private fun bufferBytes(context: Context): Int {
+        val third = context.getSystemService(ActivityManager::class.java).memoryClass / 3 * 1024 * 1024
+        return minOf(third, DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE + DefaultLoadControl.DEFAULT_AUDIO_BUFFER_SIZE)
     }
 
     private companion object {
@@ -632,5 +709,10 @@ class PlayerEngine(
         const val RETRY_PROGRESS_MS = 10_000L
         const val UNWATCHED_AFTER_MS = 20_000L
         const val REPORT_EVERY_MS = 30_000L
+        const val MAX_FAILED_VIDEOS = 3
+        val NO_CONNECTION = setOf(
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        )
     }
 }
