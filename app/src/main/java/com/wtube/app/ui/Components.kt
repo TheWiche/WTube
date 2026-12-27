@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,9 @@ data class VideoActions(
     val toggleSaved: (Video) -> Unit,
     val isSaved: (Video) -> Boolean,
     val share: (Video) -> Unit,
-    val openChannel: (url: String, name: String) -> Unit
+    val openChannel: (url: String, name: String) -> Unit,
+    /** Saving goes to the account's Watch later instead of this phone. */
+    val account: Boolean = false
 )
 
 /** How much of each watched video has been seen, for the bars under thumbnails. */
@@ -191,7 +194,10 @@ fun Thumbnail(video: Video, modifier: Modifier, corner: Dp = 10.dp, progress: Fl
 private fun VideoMenu(video: Video, actions: VideoActions, expanded: Boolean, onDismiss: () -> Unit) {
     DropdownMenu(expanded, onDismiss) {
         DropdownMenuItem(
-            text = { Text(if (actions.isSaved(video)) "Quitar de guardados" else "Guardar para después") },
+            text = {
+                val list = if (actions.account) "Ver más tarde" else "guardados"
+                Text(if (actions.isSaved(video)) "Quitar de $list" else "Guardar en $list")
+            },
             onClick = { onDismiss(); actions.toggleSaved(video) }
         )
         DropdownMenuItem(text = { Text("Compartir") }, onClick = { onDismiss(); actions.share(video) })
@@ -371,6 +377,19 @@ fun Message(title: String, detail: String = "", action: String? = null, onAction
         if (action != null) {
             Spacer(Modifier.height(18.dp))
             ActionButton(action, primary = true, onClick = onAction)
+        }
+    }
+}
+
+/** The end of a list with more pages: asks for the next one when it comes into view. */
+@Composable
+fun MoreRow(shown: Int, failed: Boolean, loadMore: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
+        if (failed) {
+            TextAction("No se pudo cargar más. Reintentar", loadMore)
+        } else {
+            LaunchedEffect(shown) { loadMore() }
+            Spinner()
         }
     }
 }

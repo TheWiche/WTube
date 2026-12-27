@@ -24,20 +24,27 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import com.wtube.app.Settings
+import com.wtube.app.account.Accounts
 import com.wtube.app.data.Library
 import com.wtube.app.data.PlayableStream
 import com.wtube.app.data.Video
 import com.wtube.app.data.YouTubeRepository
+import com.wtube.app.data.account.WatchTracker
 import com.wtube.app.ui.MainActivity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class NowPlaying(
     val video: Video,
@@ -65,7 +72,8 @@ class PlayerEngine(
     context: Context,
     private val youtube: YouTubeRepository,
     private val library: Library,
-    private val settings: Settings
+    private val settings: Settings,
+    private val accounts: Accounts
 ) {
     private val scope = MainScope()
 
@@ -133,6 +141,15 @@ class PlayerEngine(
     private var retriedId: String? = null
     private var retriedAtMs = 0L
 
+    private class Tracking(val videoId: String, val tracker: WatchTracker)
+
+    private var accountJob: Job? = null
+    private var tracking: Tracking? = null
+
+    /** One at a time, so that reports reach YouTube in order. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val reporting = Dispatchers.IO.limitedParallelism(1)
+
     init {
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(PRELOAD_US)
         player.addListener(Listener())
@@ -141,6 +158,9 @@ class PlayerEngine(
                 delay(SAVE_EVERY_MS)
                 if (player.isPlaying) saveProgress()
             }
+        }
+        scope.launch {
+            accounts.current.map { it?.api }.distinctUntilChanged().drop(1).collect { onAccountChanged() }
         }
     }
 
@@ -158,6 +178,7 @@ class PlayerEngine(
     private fun load(video: Video, startMs: Long) {
         loadJob?.cancel()
         nextJob?.cancel()
+        endTracking()
         player.stop()
         player.clearMediaItems()
         queued.clear()
@@ -179,6 +200,7 @@ class PlayerEngine(
                 saveProgress(startMs)
                 _upNext.value = candidates(stream)
                 prepareNext()
+                followAccount(video.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -233,6 +255,7 @@ class PlayerEngine(
 
     fun close() {
         saveProgress()
+        endTracking()
         loadJob?.cancel()
         nextJob?.cancel()
         setSleepTimer(null)
@@ -319,6 +342,101 @@ class PlayerEngine(
     private fun candidates(stream: PlayableStream): List<Video> =
         stream.related.filterNot { it.id in played }
 
+    /**
+     * Signing in or out in the middle of a video: the previous account is not used again, and the
+     * videos it suggested go.
+     */
+    private fun onAccountChanged() {
+        accountJob?.cancel()
+        tracking = null
+        val current = _now.value ?: return
+        val stream = current.stream ?: return
+        if (player.mediaItemCount > player.currentMediaItemIndex + 1) {
+            player.removeMediaItems(player.currentMediaItemIndex + 1, player.mediaItemCount)
+        }
+        _preloadedId.value = null
+        _upNext.value = candidates(stream)
+        prepareNext()
+        followAccount(current.video.id)
+    }
+
+    /**
+     * With an account: offers the related videos YouTube would offer that account, learns whether
+     * this one is liked, and keeps its place in the account's history.
+     */
+    private fun followAccount(id: String) {
+        accountJob?.cancel()
+        tracking = null
+        if (accounts.current.value == null) return
+        accountJob = scope.launch {
+            launch {
+                val info = quietly { accounts.use { it.watch(id) } } ?: return@launch
+                accounts.noteWatch(id, info)
+                if (_now.value?.video?.id == id) applyRelated(info.related)
+            }
+            if (!settings.syncHistory) return@launch
+            val tracker = quietly { accounts.use { it.tracker(id) } } ?: return@launch
+            if (_now.value?.video?.id != id) return@launch
+            val start = player.currentPosition / 1000.0
+            quietly { withContext(reporting) { tracker.started(start) } } ?: return@launch
+            // A live stream has no position worth keeping: being in the history is enough.
+            if (_now.value?.video?.live != false) return@launch
+            tracking = Tracking(id, tracker)
+            while (isActive) {
+                delay(REPORT_EVERY_MS)
+                if (player.isPlaying) report()
+            }
+        }
+    }
+
+    private fun applyRelated(related: List<Video>) {
+        val fresh = related.filterNot { it.id in played }
+        if (fresh.isEmpty()) return
+        // The one already queued stays first: it starts without waiting.
+        val queuedNext = _preloadedId.value
+        val kept = _upNext.value.firstOrNull { it.id == queuedNext }
+        _upNext.value = listOfNotNull(kept) + fresh.filterNot { it.id == queuedNext }
+        if (queuedNext == null) prepareNext()
+    }
+
+    /** Sends the tracked video's position; [positionMs] when the player has already moved on. */
+    private fun report(positionMs: Long? = null) {
+        val current = tracking ?: return
+        if (!settings.syncHistory) return
+        val position = positionMs ?: player.currentPosition.takeIf { player.currentMediaItem?.mediaId == current.videoId } ?: return
+        val playing = player.isPlaying
+        scope.launch(reporting) {
+            runCatching { current.tracker.progress(position / 1000.0, playing) }
+                .onFailure { Log.w(TAG, "Cannot report progress", it) }
+        }
+    }
+
+    /** Keeps the parts jumped over out of the watched time. */
+    private fun reportSeek(fromMs: Long, toMs: Long) {
+        val current = tracking ?: return
+        if (!settings.syncHistory) return
+        val playing = player.isPlaying
+        scope.launch(reporting) {
+            runCatching { current.tracker.seeked(fromMs / 1000.0, toMs / 1000.0, playing) }
+                .onFailure { Log.w(TAG, "Cannot report progress", it) }
+        }
+    }
+
+    private fun endTracking(positionMs: Long? = null) {
+        report(positionMs)
+        tracking = null
+        accountJob?.cancel()
+    }
+
+    private suspend fun <T> quietly(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Account request failed", e)
+        null
+    }
+
     /** Extracts the next video early and queues it, skipping any that cannot be played. */
     private fun prepareNext() {
         nextJob?.cancel()
@@ -385,7 +503,10 @@ class PlayerEngine(
     private fun describe(error: Exception): String = when {
         error is java.io.IOException -> "Sin conexión. Revisa tu internet."
         error.javaClass.simpleName.contains("ReCaptcha") -> "YouTube pide un captcha. Prueba más tarde."
-        error.javaClass.simpleName.contains("AgeRestricted") -> "Vídeo con restricción de edad: necesita cuenta."
+        error.javaClass.simpleName.contains("AgeRestricted") -> "Vídeo con restricción de edad: WTube no puede reproducirlo."
+        // The extractor's client gets nothing for some public videos, "made for kids" ones among them.
+        error.javaClass.simpleName == "ContentNotAvailableException" ->
+            "YouTube no deja reproducir este vídeo aquí (pasa con algunos vídeos para niños)."
         else -> error.message ?: "No se pudo reproducir este vídeo"
     }
 
@@ -406,10 +527,14 @@ class PlayerEngine(
         ) {
             val old = oldPosition.mediaItem?.mediaId ?: return
             val new = newPosition.mediaItem?.mediaId ?: return
+            if (old == new && reason == Player.DISCONTINUITY_REASON_SEEK && old == tracking?.videoId) {
+                reportSeek(oldPosition.positionMs, newPosition.positionMs)
+            }
             val current = _now.value ?: return
             if (old != new && current.video.id == old) {
                 library.recordWatch(current.video, oldPosition.positionMs)
                 previous.addLast(current.video)
+                endTracking(oldPosition.positionMs)
             }
         }
 
@@ -423,11 +548,20 @@ class PlayerEngine(
             _now.value = NowPlaying(stream.video, stream)
             _upNext.value = candidates(stream)
             saveProgress(0)
+            followAccount(id)
             // Posted: the playlist must not change in the middle of the player's own callback.
             scope.launch {
                 if (player.currentMediaItemIndex > 0) player.removeMediaItems(0, player.currentMediaItemIndex)
                 prepareNext()
             }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) report()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) report()
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -495,5 +629,6 @@ class PlayerEngine(
         const val RESTART_AFTER_MS = 5_000L
         const val RETRY_PROGRESS_MS = 10_000L
         const val UNWATCHED_AFTER_MS = 20_000L
+        const val REPORT_EVERY_MS = 30_000L
     }
 }

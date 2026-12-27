@@ -1,6 +1,6 @@
 # WTube
 
-Reproductor de vídeos de YouTube para Android, nativo y sin WebView. Sin cuenta y sin anuncios.
+Reproductor de vídeos de YouTube para Android, nativo y sin anuncios. La cuenta es opcional.
 
 ## Qué hace
 
@@ -9,11 +9,29 @@ Reproductor de vídeos de YouTube para Android, nativo y sin WebView. Sin cuenta
 - Audio en segundo plano y con la pantalla apagada, con controles en la notificación. Al rato de no
   mirarse, el vídeo baja a la calidad mínima para gastar menos datos y vuelve al regresar.
 - Precarga el siguiente vídeo para que empiece al instante.
-- Suscripciones, guardados, historial y «seguir viendo», guardados solo en el teléfono.
+- Suscripciones, guardados, historial y «seguir viendo», en el teléfono.
 - Importa tus suscripciones desde Google Takeout (`subscriptions.csv`).
 - Temporizador para pausar y enlaces de YouTube compartidos a la app.
 
-No incluye comentarios, Shorts, descargas ni inicio de sesión.
+No incluye comentarios, Shorts ni descargas.
+
+## Con cuenta de YouTube (opcional)
+
+Al iniciar sesión: tus recomendaciones y suscripciones en el inicio, Ver más tarde, vídeos que te gustan,
+listas, historial, los botones «Me gusta», «Suscribirme» y «Guardar», y lo que veas cuenta para tu
+historial y tus recomendaciones (se puede apagar en Ajustes).
+
+Cómo funciona:
+
+- Entras en la página de Google dentro de la app (es el único uso de una WebView). WTube no guarda tu
+  contraseña: se queda con las cookies de sesión de YouTube, cifradas con una clave del teléfono y fuera de
+  las copias de seguridad. La WebView se vacía al terminar.
+- Las cookies solo se envían a youtube.com. Los vídeos se siguen pidiendo sin cuenta.
+- «Cerrar sesión» borra las cookies del teléfono. Google sigue considerando abierta esa sesión: para
+  anularla del todo, quita el dispositivo en la seguridad de tu cuenta (myaccount.google.com).
+
+Ten en cuenta que YouTube no permite oficialmente apps de terceros con tu cuenta: podría restringirla, y
+Google puede negarse a iniciar sesión dentro de una app. Conviene usar una cuenta secundaria.
 
 ## Compilar
 

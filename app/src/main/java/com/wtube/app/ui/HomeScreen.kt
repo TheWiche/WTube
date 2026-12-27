@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -31,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.wtube.app.R
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -39,6 +44,8 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
     val state = vm.home
     val progress = progressById(vm)
     val history by vm.library.history.collectAsState()
+    val account by vm.accounts.current.collectAsState()
+    val categories = Category.entries.filter { !it.needsAccount || account != null }
     val resume = if (vm.category == Category.FOR_YOU) history.unfinished() else emptyList()
     val list = rememberLazyListState()
     // Without this, a refreshed list stays anchored to whichever card was first before.
@@ -56,13 +63,25 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
     ) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = bottomPadding) {
             item {
-                Text(
-                    "WTube",
-                    Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                    style = MaterialTheme.typography.headlineMedium
-                )
+                Row(
+                    Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(painterResource(R.drawable.ic_mark), null, Modifier.size(28.dp), tint = Ink)
+                    Text("WTube", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.headlineMedium)
+                }
             }
-            stickyHeader { CategoryTabs(vm.category, vm::selectCategory) }
+            stickyHeader { CategoryTabs(categories, vm.category, vm::selectCategory) }
+            state.notice?.let { notice ->
+                item(key = "notice") {
+                    Text(
+                        notice,
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted
+                    )
+                }
+            }
 
             if (state.videos.isEmpty()) {
                 if (state.loading) {
@@ -85,17 +104,20 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
                 items(state.videos.drop(1), key = { it.id }) { video ->
                     VideoCard(video, actions, progress[video.id] ?: 0f)
                 }
+                if (state.next != null) {
+                    item(key = "more") { MoreRow(state.videos.size, state.moreFailed, vm::homeMore) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CategoryTabs(selected: Category, onSelect: (Category) -> Unit) {
+private fun CategoryTabs(categories: List<Category>, selected: Category, onSelect: (Category) -> Unit) {
     Box(Modifier.fillMaxWidth().background(Bg).padding(bottom = 12.dp)) {
         HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Line)
         LazyRow(contentPadding = PaddingValues(horizontal = 6.dp)) {
-            items(Category.entries) { category ->
+            items(categories) { category ->
                 val current = category == selected
                 Column(
                     Modifier.clickable { onSelect(category) }.padding(horizontal = 10.dp).width(IntrinsicSize.Max),

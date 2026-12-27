@@ -18,8 +18,8 @@ android {
         applicationId = "com.wtube.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     signingConfigs {
@@ -86,6 +86,8 @@ dependencies {
 
     // GPL-3.0, which is why the whole app is GPL-3.0.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+    // The extractor's JSON library, also used to read the account's answers.
+    implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -165,17 +166,28 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         val now by vm.engine.now.collectAsState()
         val saved by vm.library.saved.collectAsState()
+        val account by vm.accounts.current.collectAsState()
+        val watchLater by vm.accounts.watchLater.collectAsState()
+        val signedIn = account != null
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val fullscreen = now != null && vm.playerExpanded && landscape && !inPip
 
-        val actions = remember(saved) {
+        val actions = remember(saved, watchLater, signedIn) {
             VideoActions(
                 open = vm::open,
-                toggleSaved = vm.library::toggleSaved,
-                isSaved = { video -> saved.any { it.id == video.id } },
+                toggleSaved = { video ->
+                    if (signedIn) vm.accounts.setWatchLater(video.id, video.id !in watchLater)
+                    else vm.library.toggleSaved(video)
+                },
+                isSaved = { video -> if (signedIn) video.id in watchLater else saved.any { it.id == video.id } },
                 share = ::share,
-                openChannel = vm::openChannel
+                openChannel = vm::openChannel,
+                account = signedIn
             )
+        }
+
+        LaunchedEffect(Unit) {
+            vm.accounts.messages.collect { Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show() }
         }
 
         LaunchedEffect(now != null) {
@@ -210,6 +222,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Search -> SearchScreen(vm, actions, bottom)
                     Screen.Library -> LibraryScreen(vm, actions, bottom)
                     is Screen.ChannelView -> ChannelScreen(vm, screen, actions, bottom)
+                    is Screen.Collection -> CollectionScreen(vm, screen, actions, bottom)
                 }
                 NavBar(Modifier.align(Alignment.BottomCenter))
                 now?.let {
@@ -236,7 +249,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun NavBar(modifier: Modifier) {
         Box(modifier.fillMaxWidth().background(Bg).navigationBarsPadding().height(NavBarHeight)) {
-            val current = vm.backStack.lastOrNull { it !is Screen.ChannelView }
+            val current = vm.backStack.lastOrNull { it.isTab }
             Row(Modifier.fillMaxSize()) {
                 NavItem("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, current, Screen.Home)
                 NavItem("Buscar", Icons.Rounded.Search, Icons.Outlined.Search, current, Screen.Search)

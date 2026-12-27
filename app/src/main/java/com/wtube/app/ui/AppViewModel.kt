@@ -1,6 +1,7 @@
 package com.wtube.app.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -13,12 +14,17 @@ import com.wtube.app.data.Channel
 import com.wtube.app.data.ChannelPage
 import com.wtube.app.data.Feed
 import com.wtube.app.data.Video
+import com.wtube.app.data.account.Playlist
+import com.wtube.app.data.account.YouTubeAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -27,10 +33,17 @@ sealed interface Screen {
     data object Search : Screen
     data object Library : Screen
     data class ChannelView(val url: String, val name: String) : Screen
+
+    /** A list of the account: watch later, liked videos, its history or one of its playlists. */
+    data class Collection(val browseId: String, val title: String) : Screen
+
+    /** Tabs replace each other; the rest stack on top of them. */
+    val isTab: Boolean get() = this !is ChannelView && this !is Collection
 }
 
-enum class Category(val label: String, val query: String?) {
+enum class Category(val label: String, val query: String?, val needsAccount: Boolean = false) {
     FOR_YOU("Para ti", null),
+    SUBSCRIPTIONS("Suscripciones", null, needsAccount = true),
     TRENDING("Tendencias", null),
     MUSIC("Música", "música nueva"),
     TECH("Tecnología", "tecnología"),
@@ -39,7 +52,31 @@ enum class Category(val label: String, val query: String?) {
     LIVE("En directo", "en vivo ahora")
 }
 
-data class FeedState(val videos: List<Video> = emptyList(), val loading: Boolean = false, val error: String? = null)
+data class FeedState(
+    val videos: List<Video> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    /** Asks the account for the next page, when there is one. */
+    val next: String? = null,
+    val moreFailed: Boolean = false,
+    /** Said above the list when it is not quite what was asked for. */
+    val notice: String? = null
+)
+
+data class CollectionState(
+    val videos: List<Video> = emptyList(),
+    val next: String? = null,
+    val moreFailed: Boolean = false,
+    val loading: Boolean = true,
+    val error: String? = null
+)
+
+/** The account's channels and playlists, as the library shows them. */
+data class AccountLists(
+    val channels: List<Channel> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val loaded: Boolean = false
+)
 
 data class SearchState(
     val text: String = "",
@@ -60,6 +97,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val library = app.library
     val engine = app.engine
     val settings = app.settings
+    val accounts = app.accounts
 
     val backStack = mutableStateListOf<Screen>(Screen.Home)
     val screen: Screen get() = backStack.last()
@@ -76,12 +114,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var search by mutableStateOf(SearchState())
         private set
     val channels = mutableStateMapOf<String, ChannelState>()
+    val collections = mutableStateMapOf<String, CollectionState>()
+    var accountLists by mutableStateOf(AccountLists())
+        private set
 
     private var homeJob: Job? = null
+    private var homeMoreJob: Job? = null
+    private var listsJob: Job? = null
+    private val collectionJobs = ArrayList<Job>()
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
 
     init {
+        refreshHome()
+        viewModelScope.launch {
+            accounts.current.map { it?.api }.distinctUntilChanged().drop(1).collect { onAccountChanged() }
+        }
+    }
+
+    /** Everything on screen that belonged to the other account, or to none, goes. */
+    private fun onAccountChanged() {
+        homeJob?.cancel()
+        homeMoreJob?.cancel()
+        listsJob?.cancel()
+        collectionJobs.forEach { it.cancel() }
+        collectionJobs.clear()
+        collections.clear()
+        accountLists = AccountLists()
+        backStack.removeAll { it is Screen.Collection }
+        if (category.needsAccount) category = Category.FOR_YOU
+        library.cachedFeed = emptyList()
+        home = FeedState()
         refreshHome()
     }
 
@@ -92,8 +155,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigate(target: Screen) {
         if (target == screen) return
-        // The three tabs replace each other; channels stack on top of them.
-        if (target !is Screen.ChannelView) {
+        if (target.isTab) {
             backStack.clear()
             backStack.add(Screen.Home)
             if (target != Screen.Home) backStack.add(target)
@@ -124,29 +186,156 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshHome() {
         val target = category
         homeJob?.cancel()
+        homeMoreJob?.cancel()
         home = home.copy(loading = true, error = null)
         homeJob = viewModelScope.launch {
             try {
-                val videos = when (target) {
-                    Category.FOR_YOU -> forYou()
-                    Category.TRENDING -> Feed.mix(youtube.trending(), emptySet())
-                    else -> youtube.search(target.query!!).videos
-                }
-                if (videos.isEmpty()) {
-                    home = home.copy(loading = false, error = "No llegó ningún vídeo. Revisa tu internet.")
+                val feed = homeFeed(target)
+                if (feed.videos.isEmpty()) {
+                    home = home.copy(loading = false, error = "No llegó ningún vídeo. Revisa tu internet.", next = null)
                     return@launch
                 }
-                home = FeedState(videos)
+                home = feed
                 homeVersion++
-                if (target == Category.FOR_YOU) library.cachedFeed = videos
+                if (target == Category.FOR_YOU) library.cachedFeed = feed.videos
                 // The first cards are the likeliest taps: have their streams ready.
-                videos.take(2).forEach { youtube.prefetch(it.id) }
+                feed.videos.take(2).forEach { youtube.prefetch(it.id) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w(TAG, "Cannot load the home screen", e)
                 home = home.copy(loading = false, error = "No se pudo cargar. Revisa tu internet.")
             }
         }
+    }
+
+    private suspend fun homeFeed(target: Category): FeedState = when (target) {
+        Category.FOR_YOU -> recommendations()
+        Category.SUBSCRIPTIONS -> accounts.use { it.feed(YouTubeAccount.SUBSCRIPTIONS) }
+            .let { FeedState(it?.videos.orEmpty(), next = it?.next) }
+        Category.TRENDING -> FeedState(Feed.mix(youtube.trending(), emptySet()))
+        else -> FeedState(youtube.search(target.query!!).videos)
+    }
+
+    /** The account's home page; without an account, or if it cannot be read, a mix made here. */
+    private suspend fun recommendations(): FeedState {
+        var notice: String? = null
+        try {
+            val page = accounts.use { it.feed(YouTubeAccount.HOME) }
+            if (page != null && page.videos.isNotEmpty()) return FeedState(page.videos, next = page.next)
+            if (page != null) notice = "YouTube aún no tiene recomendaciones para tu cuenta."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot read the account's home page", e)
+            notice = "No llegaron tus recomendaciones. Esto es una mezcla hecha en el teléfono."
+        }
+        return FeedState(forYou(), notice = notice)
+    }
+
+    fun homeMore() {
+        val first = home.next ?: return
+        if (home.loading || homeMoreJob?.isActive == true) return
+        home = home.copy(moreFailed = false)
+        homeMoreJob = viewModelScope.launch {
+            val page = morePages(home.videos, first)
+            home = if (page == null) home.copy(moreFailed = true)
+            else home.copy(videos = home.videos + page.first, next = page.second)
+        }
+    }
+
+    /**
+     * The videos after [shown], and the token for what follows them; null if they could not be
+     * read, to try again later. A page can bring nothing new (only Shorts, or repeats), so a couple
+     * more are tried before giving up.
+     */
+    private suspend fun morePages(shown: List<Video>, first: String): Pair<List<Video>, String?>? {
+        val known = shown.mapTo(HashSet()) { it.id }
+        var next: String? = first
+        var attempts = 0
+        try {
+            while (attempts++ < 3) {
+                val token = next ?: break
+                val page = accounts.use { it.more(token) } ?: break
+                next = page.next
+                val added = page.videos.filter { it.id !in known }
+                if (added.isNotEmpty()) return added to next
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot read the next page", e)
+            return null
+        }
+        return emptyList<Video>() to null
+    }
+
+    fun openCollection(browseId: String, title: String) {
+        playerExpanded = false
+        navigate(Screen.Collection(browseId, title))
+        loadCollection(browseId)
+    }
+
+    /** Lists change as videos are watched and saved, so they are read again every time. */
+    fun loadCollection(browseId: String) {
+        val old = collections[browseId] ?: CollectionState()
+        collections[browseId] = old.copy(loading = true, error = null)
+        collectionJobs += viewModelScope.launch {
+            collections[browseId] = try {
+                val page = accounts.use { it.feed(browseId) } ?: return@launch
+                noteIfWatchLater(browseId, page.videos)
+                CollectionState(page.videos, page.next, loading = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot read a list", e)
+                CollectionState(old.videos, loading = false, error = "No se pudo cargar la lista.")
+            }
+        }
+    }
+
+    fun collectionMore(browseId: String) {
+        val state = collections[browseId] ?: return
+        val first = state.next ?: return
+        if (state.loading) return
+        collections[browseId] = state.copy(loading = true, moreFailed = false)
+        collectionJobs += viewModelScope.launch {
+            val page = morePages(state.videos, first)
+            collections[browseId] = if (page == null) {
+                state.copy(loading = false, moreFailed = true)
+            } else {
+                noteIfWatchLater(browseId, page.first)
+                CollectionState(state.videos + page.first, page.second, loading = false)
+            }
+        }
+    }
+
+    private fun noteIfWatchLater(browseId: String, videos: List<Video>) {
+        if (browseId == "VL" + YouTubeAccount.WATCH_LATER) accounts.noteWatchLater(videos.map { it.id })
+    }
+
+    fun loadAccountLists() {
+        if (accounts.current.value == null || listsJob?.isActive == true) return
+        listsJob = viewModelScope.launch {
+            accounts.refresh()
+            val channels = quietlyRead { accounts.use { it.channels() } }
+            channels?.let(accounts::noteChannels)
+            val playlists = quietlyRead { accounts.use { it.playlists() } }
+            accountLists = AccountLists(
+                channels ?: accountLists.channels,
+                playlists ?: accountLists.playlists,
+                loaded = true
+            )
+        }
+    }
+
+    private suspend fun <T> quietlyRead(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Cannot read the account", e)
+        null
     }
 
     /** Uploads from subscriptions and videos related to the latest ones watched. */
@@ -263,5 +452,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ChannelState(page.copy(next = null), loading = false)
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "WTubeApp"
     }
 }

@@ -41,6 +41,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -102,6 +104,7 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.wtube.app.R
 import com.wtube.app.data.Channel
+import com.wtube.app.data.account.YouTubeAccount
 import com.wtube.app.player.NowPlaying
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -561,8 +564,10 @@ private fun WatchDetails(
     val upNext by engine.upNext.collectAsState()
     val preloaded by engine.preloadedId.collectAsState()
     val sleepAt by engine.sleepAtMs.collectAsState()
-    val saved by vm.library.saved.collectAsState()
     val subscriptions by vm.library.subscriptions.collectAsState()
+    val account by vm.accounts.current.collectAsState()
+    val accountSubscriptions by vm.accounts.subscribed.collectAsState()
+    val likedVideos by vm.accounts.liked.collectAsState()
     val progress = progressById(vm)
     var showDescription by remember(now.video.id) { mutableStateOf(false) }
     val video = now.video
@@ -601,30 +606,45 @@ private fun WatchDetails(
                         }
                     }
                     if (video.channelUrl.isNotEmpty()) {
-                        val subscribed = subscriptions.any { it.url == video.channelUrl }
+                        val accountChannel = YouTubeAccount.channelId(video.channelUrl)?.takeIf { account != null }
+                        val subscribed = if (accountChannel != null) accountSubscriptions[accountChannel] == true
+                        else subscriptions.any { it.url == video.channelUrl }
                         SubscribeButton(subscribed) {
-                            vm.library.toggleSubscription(
-                                Channel(video.channelUrl, video.channel, video.channelAvatar, stream?.subscribers ?: -1)
-                            )
+                            if (accountChannel != null) {
+                                vm.accounts.setSubscribed(accountChannel, !subscribed)
+                            } else {
+                                vm.library.toggleSubscription(
+                                    Channel(video.channelUrl, video.channel, video.channelAvatar, stream?.subscribers ?: -1)
+                                )
+                            }
                         }
                     }
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    val isSaved = saved.any { it.id == video.id }
+                    if (account != null) {
+                        val liked = likedVideos[video.id] == true
+                        WatchAction(
+                            "Me gusta",
+                            if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                            active = liked,
+                            Modifier.weight(1f)
+                        ) { vm.accounts.setLiked(video.id, !liked) }
+                    }
+                    val isSaved = actions.isSaved(video)
                     WatchAction(
                         if (isSaved) "Guardado" else "Guardar",
                         if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         active = isSaved,
                         Modifier.weight(1f)
-                    ) { vm.library.toggleSaved(video) }
+                    ) { actions.toggleSaved(video) }
                     WatchAction("2º plano", Icons.Rounded.Headphones, vm.settings.backgroundPlayback, Modifier.weight(1f)) {
                         vm.settings.backgroundPlayback = !vm.settings.backgroundPlayback
                     }
                     val minutes = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1) }
                     WatchAction(
-                        minutes?.let { "$it min" } ?: "Temporizador",
+                        minutes?.let { "$it min" } ?: "Apagado",
                         Icons.Rounded.Bedtime,
                         active = sleepAt != null,
                         Modifier.weight(1f)

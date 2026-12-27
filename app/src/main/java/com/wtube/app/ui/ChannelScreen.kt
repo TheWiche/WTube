@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wtube.app.data.Channel
+import com.wtube.app.data.account.YouTubeAccount
 
 @Composable
 fun ChannelScreen(
@@ -42,8 +43,12 @@ fun ChannelScreen(
 ) {
     val state = vm.channels[target.url] ?: ChannelState()
     val subscriptions by vm.library.subscriptions.collectAsState()
+    val account by vm.accounts.current.collectAsState()
+    val accountSubscriptions by vm.accounts.subscribed.collectAsState()
     val progress = progressById(vm)
     val page = state.page
+    // To know whether the account already follows this channel.
+    LaunchedEffect(account?.api) { vm.loadAccountLists() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -65,7 +70,10 @@ fun ChannelScreen(
             if (page != null) {
                 item {
                     val channel = page.channel
-                    val subscribed = subscriptions.any { it.url == target.url || it.url == channel.url }
+                    val channelId = YouTubeAccount.channelId(channel.url) ?: YouTubeAccount.channelId(target.url)
+                    val accountChannel = channelId?.takeIf { account != null }
+                    val subscribed = if (accountChannel != null) accountSubscriptions[accountChannel] == true
+                    else subscriptions.any { it.url == target.url || it.url == channel.url }
                     if (page.banner.isNotEmpty()) {
                         AsyncImage(
                             page.banner,
@@ -88,10 +96,14 @@ fun ChannelScreen(
                         }
                     }
                     SubscribeButton(subscribed, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        val saved = subscriptions.firstOrNull { it.url == target.url }
-                        vm.library.toggleSubscription(
-                            saved ?: Channel(channel.url, channel.name, channel.avatar, channel.subscribers)
-                        )
+                        if (accountChannel != null) {
+                            vm.accounts.setSubscribed(accountChannel, !subscribed)
+                        } else {
+                            val saved = subscriptions.firstOrNull { it.url == target.url }
+                            vm.library.toggleSubscription(
+                                saved ?: Channel(channel.url, channel.name, channel.avatar, channel.subscribers)
+                            )
+                        }
                     }
                     SectionHeader("Vídeos")
                 }

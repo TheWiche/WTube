@@ -42,6 +42,15 @@ class Settings(context: Context) {
             prefs.edit().putFloat("speed", value).apply()
         }
 
+    /** With an account, whether what is watched is recorded in its history. */
+    private var syncHistoryState by mutableStateOf(prefs.getBoolean("syncHistory", true))
+    var syncHistory: Boolean
+        get() = syncHistoryState
+        set(value) {
+            syncHistoryState = value
+            prefs.edit().putBoolean("syncHistory", value).apply()
+        }
+
     var askedNotifications: Boolean
         get() = prefs.getBoolean("askedNotifications", false)
         set(value) = prefs.edit().putBoolean("askedNotifications", value).apply()
