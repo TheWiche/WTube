@@ -1,6 +1,8 @@
 package com.wtube.app.data
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,7 +99,11 @@ class Library(private val dir: File) {
                 dir.mkdirs()
                 val temp = File(dir, "$name.tmp")
                 temp.writeText(JSONArray(items.map(toJson)).toString())
-                temp.renameTo(File(dir, "$name.json"))
+                // Unlike File.renameTo, this replaces the old file on every system.
+                Files.move(
+                    temp.toPath(), File(dir, "$name.json").toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
+                )
             }
         }
     }

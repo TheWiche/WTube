@@ -1,5 +1,6 @@
 package com.wtube.app
 
+import com.grack.nanojson.JsonObject
 import com.wtube.app.data.ExtractorDownloader
 import com.wtube.app.data.account.AccountParser
 import com.wtube.app.data.account.Cookies
@@ -16,6 +17,7 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.localization.TimeAgoPatternsManager
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 
 /**
  * The account's requests without an account, against the real YouTube, to notice when its answers
@@ -77,10 +79,15 @@ class AccountLiveTest {
 
     @Test
     fun watchStatisticsAddresses() {
+        // Without the player's signature timestamp YouTube answers UNPLAYABLE and gives none.
+        val timestamp = YoutubeJavaScriptPlayerManager.getSignatureTimestamp("aqz-KE-bpKQ")
         val response = api.post("player") {
             put("videoId", "aqz-KE-bpKQ")
             put("contentCheckOk", true)
             put("racyCheckOk", true)
+            put("playbackContext", JsonObject().also { context ->
+                context["contentPlaybackContext"] = JsonObject().also { it["signatureTimestamp"] = timestamp }
+            })
         }
         val tracking = response.getObject("playbackTracking")
         println("playability=" + response.getObject("playabilityStatus").getString("status") + " tracking=" + tracking.keys.sorted().take(4))
