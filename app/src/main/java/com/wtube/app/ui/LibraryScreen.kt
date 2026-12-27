@@ -58,6 +58,14 @@ import com.wtube.app.data.Takeout
 
 private val QUALITY_LIMITS = listOf(0, Settings.HIGHEST_QUALITY, 1080, 720, 480, 360)
 
+fun nextQualityLimit(current: Int): Int = QUALITY_LIMITS[(QUALITY_LIMITS.indexOf(current) + 1) % QUALITY_LIMITS.size]
+
+fun qualityLimitLabel(limit: Int): String = when (limit) {
+    0 -> "Automática"
+    Settings.HIGHEST_QUALITY -> "La más alta"
+    else -> "Hasta ${limit}p"
+}
+
 @Composable
 fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingValues) {
     val history by vm.library.history.collectAsState()
@@ -206,18 +214,15 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
                 vm.settings.autoplay,
                 vm.engine::setAutoplay
             )
-            SettingRow(
-                "Calidad por defecto",
-                when (val quality = vm.settings.maxQuality) {
-                    0 -> "Automática"
-                    Settings.HIGHEST_QUALITY -> "La más alta"
-                    else -> "Hasta ${quality}p"
-                }
-            ) {
-                val index = QUALITY_LIMITS.indexOf(vm.settings.maxQuality)
-                vm.settings.maxQuality = QUALITY_LIMITS[(index + 1) % QUALITY_LIMITS.size]
+            SettingRow("Calidad por defecto", qualityLimitLabel(vm.settings.maxQuality)) {
+                vm.settings.maxQuality = nextQualityLimit(vm.settings.maxQuality)
                 vm.engine.onMaxQualityChanged()
             }
+            SettingSwitch(
+                "Modo televisor",
+                "Pantalla y controles para mando a distancia",
+                vm.settings.tvMode
+            ) { vm.settings.tvMode = it }
         }
         item {
             Text(

@@ -25,6 +25,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
+    @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiping the app away means "stop", even while something is playing.
         pauseAllPlayersAndStopSelf()

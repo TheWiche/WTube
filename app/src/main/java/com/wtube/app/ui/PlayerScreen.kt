@@ -104,7 +104,6 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.wtube.app.R
 import com.wtube.app.data.Channel
-import com.wtube.app.data.account.YouTubeAccount
 import com.wtube.app.player.NowPlaying
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -115,8 +114,8 @@ val MiniPlayerHeight = 64.dp
 /** Shorter than the bar, which keeps its progress line above the picture. */
 private val MiniVideoHeight = 62.dp
 private val MiniVideoWidth = MiniVideoHeight * 16f / 9f
-private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-private val TIMERS = listOf(15, 30, 45, 60, 90)
+internal val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+internal val TIMERS = listOf(15, 30, 45, 60, 90)
 
 private enum class Sheet { QUALITY, SPEED, TIMER }
 
@@ -414,7 +413,7 @@ private fun ControlIcon(icon: ImageVector, label: String, size: Dp = 24.dp, onCl
 
 /** Reads position, duration and buffered position a few times per second while on screen. */
 @Composable
-private fun rememberPosition(vm: AppViewModel): Triple<Long, Long, Long> {
+internal fun rememberPosition(vm: AppViewModel): Triple<Long, Long, Long> {
     var value by remember { mutableStateOf(Triple(0L, 0L, 0L)) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -564,9 +563,7 @@ private fun WatchDetails(
     val upNext by engine.upNext.collectAsState()
     val preloaded by engine.preloadedId.collectAsState()
     val sleepAt by engine.sleepAtMs.collectAsState()
-    val subscriptions by vm.library.subscriptions.collectAsState()
     val account by vm.accounts.current.collectAsState()
-    val accountSubscriptions by vm.accounts.subscribed.collectAsState()
     val likedVideos by vm.accounts.liked.collectAsState()
     val progress = progressById(vm)
     var showDescription by remember(now.video.id) { mutableStateOf(false) }
@@ -606,18 +603,11 @@ private fun WatchDetails(
                         }
                     }
                     if (video.channelUrl.isNotEmpty()) {
-                        val accountChannel = YouTubeAccount.channelId(video.channelUrl)?.takeIf { account != null }
-                        val subscribed = if (accountChannel != null) accountSubscriptions[accountChannel] == true
-                        else subscriptions.any { it.url == video.channelUrl }
-                        SubscribeButton(subscribed) {
-                            if (accountChannel != null) {
-                                vm.accounts.setSubscribed(accountChannel, !subscribed)
-                            } else {
-                                vm.library.toggleSubscription(
-                                    Channel(video.channelUrl, video.channel, video.channelAvatar, stream?.subscribers ?: -1)
-                                )
-                            }
-                        }
+                        val subscription = subscriptionTo(
+                            vm,
+                            Channel(video.channelUrl, video.channel, video.channelAvatar, stream?.subscribers ?: -1)
+                        )
+                        SubscribeButton(subscription.subscribed, onClick = subscription.toggle)
                     }
                 }
             }

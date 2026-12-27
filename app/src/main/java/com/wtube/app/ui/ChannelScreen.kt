@@ -42,9 +42,7 @@ fun ChannelScreen(
     bottomPadding: PaddingValues
 ) {
     val state = vm.channels[target.url] ?: ChannelState()
-    val subscriptions by vm.library.subscriptions.collectAsState()
     val account by vm.accounts.current.collectAsState()
-    val accountSubscriptions by vm.accounts.subscribed.collectAsState()
     val progress = progressById(vm)
     val page = state.page
     // To know whether the account already follows this channel.
@@ -70,10 +68,7 @@ fun ChannelScreen(
             if (page != null) {
                 item {
                     val channel = page.channel
-                    val channelId = YouTubeAccount.channelId(channel.url) ?: YouTubeAccount.channelId(target.url)
-                    val accountChannel = channelId?.takeIf { account != null }
-                    val subscribed = if (accountChannel != null) accountSubscriptions[accountChannel] == true
-                    else subscriptions.any { it.url == target.url || it.url == channel.url }
+                    val subscription = subscriptionTo(vm, channel, target.url)
                     if (page.banner.isNotEmpty()) {
                         AsyncImage(
                             page.banner,
@@ -95,16 +90,11 @@ fun ChannelScreen(
                             }
                         }
                     }
-                    SubscribeButton(subscribed, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        if (accountChannel != null) {
-                            vm.accounts.setSubscribed(accountChannel, !subscribed)
-                        } else {
-                            val saved = subscriptions.firstOrNull { it.url == target.url }
-                            vm.library.toggleSubscription(
-                                saved ?: Channel(channel.url, channel.name, channel.avatar, channel.subscribers)
-                            )
-                        }
-                    }
+                    SubscribeButton(
+                        subscription.subscribed,
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        subscription.toggle
+                    )
                     SectionHeader("Vídeos")
                 }
                 items(page.videos, key = { it.id }) {
@@ -121,6 +111,23 @@ fun ChannelScreen(
                 item { Message("Algo falló", state.error, "Reintentar") { vm.loadChannel(target.url) } }
             }
         }
+    }
+}
+
+/** Whether a channel is followed, by the account when there is one, and how to change that. */
+class Subscription(val subscribed: Boolean, val toggle: () -> Unit)
+
+@Composable
+fun subscriptionTo(vm: AppViewModel, channel: Channel, pageUrl: String = channel.url): Subscription {
+    val subscriptions by vm.library.subscriptions.collectAsState()
+    val account by vm.accounts.current.collectAsState()
+    val followed by vm.accounts.subscribed.collectAsState()
+    val id = (YouTubeAccount.channelId(channel.url) ?: YouTubeAccount.channelId(pageUrl))?.takeIf { account != null }
+    val subscribed = if (id != null) followed[id] == true
+    else subscriptions.any { it.url == pageUrl || it.url == channel.url }
+    return Subscription(subscribed) {
+        if (id != null) vm.accounts.setSubscribed(id, !subscribed)
+        else vm.library.toggleSubscription(subscriptions.firstOrNull { it.url == pageUrl } ?: channel)
     }
 }
 

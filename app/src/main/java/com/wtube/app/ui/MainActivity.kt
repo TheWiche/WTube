@@ -67,7 +67,9 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.wtube.app.data.Video
 import com.wtube.app.data.YouTubeRepository
+import com.wtube.app.player.NowPlaying
 import com.wtube.app.player.PlaybackService
+import com.wtube.app.ui.tv.TvApp
 
 private val NavBarHeight = 64.dp
 
@@ -169,8 +171,7 @@ class MainActivity : ComponentActivity() {
         val account by vm.accounts.current.collectAsState()
         val watchLater by vm.accounts.watchLater.collectAsState()
         val signedIn = account != null
-        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val fullscreen = now != null && vm.playerExpanded && landscape && !inPip
+        val tv = vm.settings.tvMode
 
         val actions = remember(saved, watchLater, signedIn) {
             VideoActions(
@@ -191,8 +192,26 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(now != null) {
-            if (now != null) askForNotifications() else vm.playerExpanded = false
+            // A television has no use for the notification: its remote controls playback directly.
+            if (now == null) vm.playerExpanded = false else if (!tv) askForNotifications()
         }
+
+        if (tv) {
+            LaunchedEffect(Unit) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                applyImmersive(true)
+            }
+            TvApp(vm, actions)
+        } else {
+            PhoneApp(now, actions)
+        }
+    }
+
+    @Composable
+    private fun PhoneApp(now: NowPlaying?, actions: VideoActions) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val fullscreen = now != null && vm.playerExpanded && landscape && !inPip
+
         LaunchedEffect(fullscreen) { applyImmersive(fullscreen) }
         LaunchedEffect(vm.playerExpanded) {
             if (!vm.playerExpanded) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

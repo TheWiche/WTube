@@ -17,7 +17,10 @@ class Settings(context: Context) {
             prefs.edit().putBoolean("autoplay", value).apply()
         }
 
-    private var backgroundState by mutableStateOf(prefs.getBoolean("background", true))
+    private val television = context.isTelevision()
+
+    /** On a television, leaving the app is expected to silence it, so there it starts off. */
+    private var backgroundState by mutableStateOf(prefs.getBoolean("background", !television))
     var backgroundPlayback: Boolean
         get() = backgroundState
         set(value) {
@@ -49,6 +52,15 @@ class Settings(context: Context) {
         set(value) {
             syncHistoryState = value
             prefs.edit().putBoolean("syncHistory", value).apply()
+        }
+
+    /** The interface for a television and its remote. On by itself on one. */
+    private var tvState by mutableStateOf(prefs.getBoolean("tvMode", television))
+    var tvMode: Boolean
+        get() = tvState
+        set(value) {
+            tvState = value
+            prefs.edit().putBoolean("tvMode", value).apply()
         }
 
     var askedNotifications: Boolean

@@ -228,7 +228,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Cannot read the account's home page", e)
-            notice = "No llegaron tus recomendaciones. Esto es una mezcla hecha en el teléfono."
+            notice = "No llegaron tus recomendaciones. Esto es una mezcla hecha en este dispositivo."
         }
         return FeedState(forYou(), notice = notice)
     }

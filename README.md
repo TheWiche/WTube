@@ -1,6 +1,6 @@
 # WTube
 
-Reproductor de vídeos de YouTube para Android, nativo y sin anuncios. La cuenta es opcional.
+Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anuncios. La cuenta es opcional.
 
 ## Qué hace
 
@@ -18,6 +18,22 @@ Reproductor de vídeos de YouTube para Android, nativo y sin anuncios. La cuenta
 - Temporizador para pausar y enlaces de YouTube compartidos a la app.
 
 No incluye comentarios, Shorts ni descargas.
+
+## En el televisor
+
+El mismo APK sirve para el teléfono y para Android TV o Google TV: en un televisor arranca una interfaz
+pensada para el mando.
+
+- Menú a la izquierda, rejillas de vídeos y «Seguir viendo».
+- Con los controles ocultos, OK pausa, izquierda y derecha retroceden y adelantan (manteniendo, más
+  rápido) y arriba o abajo muestran los controles. También sirven las teclas multimedia del mando.
+- En los controles están la calidad, la velocidad, el temporizador y los vídeos siguientes.
+- Mantener OK sobre un vídeo permite guardarlo o ir a su canal.
+- Para iniciar sesión, la página de Google se maneja con un puntero que mueven las flechas.
+- Al salir de la app, el vídeo se pausa. Se puede cambiar en Ajustes o en el propio reproductor.
+- Si un aparato no se reconoce como televisor, actívalo en Biblioteca → Ajustes → «Modo televisor».
+
+No se pueden importar suscripciones de Google Takeout desde el televisor.
 
 ## Con cuenta de YouTube (opcional)
 
