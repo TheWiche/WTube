@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
     val saved by vm.library.saved.collectAsState()
     val subscriptions by vm.library.subscriptions.collectAsState()
     val account by vm.accounts.current.collectAsState()
+    val update by vm.updater.state.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(account?.api) { vm.loadAccountLists() }
     val progress = progressById(vm)
@@ -93,11 +95,13 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
 
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = bottomPadding) {
         item {
-            Text(
-                "Biblioteca",
-                Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp),
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Biblioteca", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                RoundAction(Icons.Rounded.Search, "Buscar", size = 40.dp, onClick = vm::openSearch)
+            }
         }
 
         item {
@@ -239,6 +243,7 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
                 "Pantalla y controles para mando a distancia",
                 vm.settings.tvMode
             ) { vm.settings.tvMode = it }
+            SettingRow("Actualizaciones", updateSummary(update)) { onUpdatesPressed(vm.updater, update) }
         }
         item {
             Text(

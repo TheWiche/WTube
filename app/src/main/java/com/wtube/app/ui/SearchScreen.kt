@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
@@ -61,7 +62,20 @@ fun SearchScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Padding
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = Muted)
+            // Opened on top of a section, the search says how to go back to it.
+            if (vm.backStack.size > 1) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    "Volver",
+                    Modifier.size(22.dp).clip(CircleShape).clickable {
+                        focus.clearFocus()
+                        vm.back()
+                    },
+                    tint = Ink
+                )
+            } else {
+                Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = Muted)
+            }
             BasicTextField(
                 value = state.text,
                 onValueChange = vm::typeSearch,

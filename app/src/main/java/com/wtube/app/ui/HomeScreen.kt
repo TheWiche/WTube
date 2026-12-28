@@ -1,7 +1,10 @@
 package com.wtube.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -93,6 +98,11 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
     val list = rememberLazyListState()
     LaunchedEffect(vm.homeVersion) { if (list.firstVisibleItemIndex == 0) list.scrollToItem(0) }
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 60 } }
+    // Once the search field at the top has gone by, it stays there instead.
+    val barGone = with(LocalDensity.current) { 62.dp.roundToPx() }
+    val pinned by remember(barGone) {
+        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > barGone }
+    }
     val refresh = rememberPullToRefreshState()
     val refreshing = home.loading && home.videos.isNotEmpty()
 
@@ -139,6 +149,9 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
                 .windowInsetsTopHeight(WindowInsets.statusBars)
                 .background(if (scrolled) Bg.copy(alpha = 0.94f) else Color.Transparent)
         )
+        AnimatedVisibility(pinned, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxWidth().background(Bg).statusBarsPadding()) { HomeBar(vm) }
+        }
     }
 }
 
@@ -198,7 +211,6 @@ private fun Featured(
     progress: Map<String, Float>,
     resume: HistoryEntry?
 ) {
-    val account by vm.accounts.current.collectAsState()
     val pager = rememberPagerState { videos.size }
     val ids = videos.map { it.id }
     // The wait starts over with every page, whether it turned by itself or by hand.
@@ -223,19 +235,7 @@ private fun Featured(
                 .background(Brush.verticalGradient(0f to Color(0x66000000), 0.4f to Color(0x1F000000), 1f to Bg))
         )
         Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(painterResource(R.drawable.ic_mark), null, Modifier.size(28.dp), tint = Ink)
-                Text("WTube", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
-                val signedIn = account
-                if (signedIn != null) {
-                    Avatar(signedIn.profile.avatar, signedIn.profile.name, 36.dp) { vm.navigate(Screen.Library) }
-                } else {
-                    RoundAction(Icons.Rounded.Person, "Tu cuenta", size = 38.dp) { vm.navigate(Screen.Library) }
-                }
-            }
+            HomeBar(vm)
             when {
                 videos.isNotEmpty() -> {
                     HorizontalPager(pager, key = { videos.getOrNull(it)?.id ?: it }, verticalAlignment = Alignment.Top) { page ->
@@ -247,6 +247,39 @@ private fun Featured(
                 vm.home.loading -> FeaturedSkeleton()
                 else -> Message("Nada por aquí", vm.home.error.orEmpty(), "Reintentar", vm::refreshHome)
             }
+        }
+    }
+}
+
+/** The top of the home screen: where to search, and whose account this is. */
+@Composable
+private fun HomeBar(vm: AppViewModel) {
+    val account by vm.accounts.current.collectAsState()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(painterResource(R.drawable.ic_mark), "WTube", Modifier.size(28.dp), tint = Ink)
+        Row(
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp)
+                .height(42.dp)
+                .clip(CircleShape)
+                .background(Glass)
+                .clickable(onClick = vm::openSearch)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val color = Ink.copy(alpha = 0.85f)
+            Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = color)
+            Text("Buscar en WTube", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = color)
+        }
+        val signedIn = account
+        if (signedIn != null) {
+            Avatar(signedIn.profile.avatar, signedIn.profile.name, 36.dp) { vm.navigate(Screen.Library) }
+        } else {
+            RoundAction(Icons.Rounded.Person, "Tu cuenta", size = 38.dp) { vm.navigate(Screen.Library) }
         }
     }
 }

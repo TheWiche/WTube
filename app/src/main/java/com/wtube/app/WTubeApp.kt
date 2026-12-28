@@ -5,6 +5,7 @@ import com.wtube.app.account.Accounts
 import com.wtube.app.data.Library
 import com.wtube.app.data.YouTubeRepository
 import com.wtube.app.player.PlayerEngine
+import com.wtube.app.update.Updater
 import java.io.File
 import java.util.Locale
 
@@ -21,4 +22,7 @@ class WTubeApp : Application() {
         Accounts(this, Locale.getDefault().country.ifBlank { "CO" }) { library.cachedFeed = emptyList() }
     }
     val engine by lazy { PlayerEngine(this, youtube, library, settings, accounts) }
+
+    /** Looks for a new version the first time the app is shown. */
+    val updater by lazy { Updater(this).also { it.check() } }
 }

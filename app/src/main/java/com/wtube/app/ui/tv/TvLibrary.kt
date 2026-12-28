@@ -55,8 +55,10 @@ import com.wtube.app.ui.SignInActivity
 import com.wtube.app.ui.Spinner
 import com.wtube.app.ui.VideoActions
 import com.wtube.app.ui.nextQualityLimit
+import com.wtube.app.ui.onUpdatesPressed
 import com.wtube.app.ui.qualityLimitLabel
 import com.wtube.app.ui.unfinished
+import com.wtube.app.ui.updateSummary
 
 private const val LIBRARY = "library"
 
@@ -69,6 +71,7 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
     val saved by vm.library.saved.collectAsState()
     val subscriptions by vm.library.subscriptions.collectAsState()
     val account by vm.accounts.current.collectAsState()
+    val update by vm.updater.state.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(account?.api) { vm.loadAccountLists() }
     var confirmClear by remember { mutableStateOf(false) }
@@ -232,6 +235,11 @@ fun TvLibrary(vm: AppViewModel, actions: VideoActions, memory: FocusMemory) {
                     value = yes(vm.settings.tvMode),
                     detail = "Desactívalo para usar la pantalla de teléfono"
                 ) { vm.settings.tvMode = !vm.settings.tvMode }
+                TvLine(
+                    "Actualizaciones",
+                    Modifier.place(memory, LIBRARY, "updates"),
+                    value = updateSummary(update)
+                ) { onUpdatesPressed(vm.updater, update) }
             }
         }
         item {

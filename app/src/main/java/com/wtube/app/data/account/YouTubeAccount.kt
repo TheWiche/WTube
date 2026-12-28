@@ -3,6 +3,8 @@ package com.wtube.app.data.account
 import com.grack.nanojson.JsonArray
 import com.grack.nanojson.JsonObject
 import com.wtube.app.data.Channel
+import com.wtube.app.data.ShortVideo
+import com.wtube.app.data.ShortsPage
 import com.wtube.app.data.Video
 import java.io.IOException
 import java.net.URLEncoder
@@ -66,6 +68,36 @@ class YouTubeAccount(private val api: InnerTube) {
             channelId = channelId
         )
     }
+
+    /**
+     * The Shorts feed, the account's or, without one, the general one: its start, or what follows
+     * [next]. Asked for in Spanish, so that titles come as written.
+     */
+    suspend fun shorts(next: String? = null): ShortsPage = io {
+        if (next != null) return@io shortsAfter(next)
+        val first = api.post("reel/reel_item_watch", SHORTS_LANGUAGE) {
+            put("disablePlayerResponse", true)
+            put("inputType", "REEL_WATCH_INPUT_TYPE_SEEDLESS")
+            put("params", "CA8%3D")
+        }
+        val token = first.getString("sequenceContinuation") ?: throw IOException("YouTube no dio la lista de Shorts")
+        val page = shortsAfter(token)
+        page.copy(shorts = listOfNotNull(ShortsParser.first(first)) + page.shorts)
+    }
+
+    /** The title, channel and "likes" of a Short the feed only named. */
+    suspend fun shortDetails(short: ShortVideo): ShortVideo = io {
+        val answer = api.post("reel/reel_item_watch", SHORTS_LANGUAGE) {
+            put("disablePlayerResponse", true)
+            put("playerRequest", JsonObject().also { it["videoId"] = short.id })
+            // Without these the answer is four times as long.
+            if (short.params.isNotEmpty()) put("params", short.params)
+        }
+        ShortsParser.details(answer, short)
+    }
+
+    private fun shortsAfter(token: String): ShortsPage =
+        ShortsParser.page(api.post("reel/reel_watch_sequence", SHORTS_LANGUAGE) { put("sequenceParams", token) })
 
     suspend fun setLiked(videoId: String, liked: Boolean): Unit = io {
         api.post(if (liked) "like/like" else "like/removelike") {
@@ -150,6 +182,7 @@ class YouTubeAccount(private val api: InnerTube) {
         const val LIKED = "LL"
         private const val MAX_PAGES = 12
         private const val WATCH_LATER_PAGES = 20
+        private const val SHORTS_LANGUAGE = "es-419"
         private val CHANNEL_ID = Regex("channel/(UC[A-Za-z0-9_-]{22})")
 
         fun channelId(url: String): String? = CHANNEL_ID.find(url)?.groupValues?.get(1)

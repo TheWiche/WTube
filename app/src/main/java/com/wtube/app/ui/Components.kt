@@ -431,10 +431,11 @@ fun RoundAction(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     size: Dp = 46.dp,
+    fill: Color = Glass,
     onClick: () -> Unit
 ) {
     Box(
-        modifier.size(size).clip(CircleShape).background(if (active) Ink else Glass).clickable(onClick = onClick),
+        modifier.size(size).clip(CircleShape).background(if (active) Ink else fill).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, label, Modifier.size(22.dp), tint = if (active) Bg else Ink)

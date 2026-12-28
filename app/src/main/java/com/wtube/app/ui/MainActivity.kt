@@ -37,10 +37,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +69,7 @@ import com.wtube.app.data.YouTubeRepository
 import com.wtube.app.player.NowPlaying
 import com.wtube.app.player.PlaybackService
 import com.wtube.app.ui.tv.TvApp
+import com.wtube.app.ui.tv.TvUpdatePrompt
 
 private val NavBarHeight = 64.dp
 private val NavFade = 22.dp
@@ -205,8 +204,11 @@ class MainActivity : ComponentActivity() {
                 applyImmersive(true)
             }
             TvApp(vm, actions)
+            TvUpdatePrompt(vm.updater, hidden = vm.playerExpanded && now != null)
         } else {
             PhoneApp(now, actions)
+            // Not over a video being watched, nor in the floating window.
+            UpdatePrompt(vm.updater, hidden = inPip || (vm.playerExpanded && now != null))
         }
     }
 
@@ -236,8 +238,10 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Ink) {
             Box(Modifier.fillMaxSize()) {
                 val systemNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                // Shorts have the screen to themselves: the mini player waits.
+                val player = now?.takeIf { vm.screen != Screen.Shorts || vm.playerExpanded }
                 val bottom = PaddingValues(
-                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 8.dp else NavFade
+                    bottom = systemNav + NavBarHeight + if (player != null) MiniPlayerHeight + 8.dp else NavFade
                 )
                 when (val screen = vm.screen) {
                     Screen.Home -> HomeScreen(vm, actions, bottom)
@@ -248,9 +252,10 @@ class MainActivity : ComponentActivity() {
                     is Screen.CategoryList -> CategoryListScreen(vm, screen, actions, bottom)
                     Screen.Saved -> SavedScreen(vm, actions, bottom)
                     Screen.History -> HistoryScreen(vm, actions, bottom)
+                    Screen.Shorts -> ShortsScreen(vm, actions, bottom)
                 }
                 NavBar(Modifier.align(Alignment.BottomCenter))
-                now?.let {
+                player?.let {
                     PlayerOverlay(
                         vm, it, actions, NavBarHeight, fullscreen, inPip,
                         onToggleFullscreen = ::toggleFullscreen,
@@ -277,10 +282,11 @@ class MainActivity : ComponentActivity() {
             // What scrolls underneath fades out instead of meeting an edge.
             Box(Modifier.fillMaxWidth().height(NavFade).background(Brush.verticalGradient(listOf(Color.Transparent, Bg))))
             Box(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().height(NavBarHeight)) {
-                val current = vm.backStack.lastOrNull { it.isTab }
+                // Searching happens on top of a section, which stays marked.
+                val current = vm.backStack.lastOrNull { it.isTab && it != Screen.Search }
                 Row(Modifier.fillMaxSize()) {
                     NavItem("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, current, Screen.Home)
-                    NavItem("Buscar", Icons.Rounded.Search, Icons.Outlined.Search, current, Screen.Search)
+                    NavItem("Shorts", ShortsFilled, ShortsOutlined, current, Screen.Shorts)
                     NavItem("Biblioteca", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, current, Screen.Library)
                 }
             }
@@ -298,7 +304,11 @@ class MainActivity : ComponentActivity() {
         val selected = current == target
         val color = if (selected) Ink else Muted
         Column(
-            Modifier.weight(1f).fillMaxHeight().clickable { vm.navigate(target) },
+            Modifier.weight(1f).fillMaxHeight().clickable {
+                // Shorts again, while on them, brings new ones.
+                if (target == Screen.Shorts && vm.screen == target) vm.loadShorts(again = true)
+                else vm.navigate(target)
+            },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

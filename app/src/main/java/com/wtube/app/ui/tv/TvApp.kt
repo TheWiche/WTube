@@ -58,6 +58,7 @@ import com.wtube.app.ui.Glass
 import com.wtube.app.ui.Ink
 import com.wtube.app.ui.Muted
 import com.wtube.app.ui.Screen
+import com.wtube.app.ui.ShortsOutlined
 import com.wtube.app.ui.VideoActions
 
 private val RailWidth = 84.dp
@@ -85,6 +86,7 @@ fun TvApp(vm: AppViewModel, actions: VideoActions) {
 val Screen.key: String
     get() = when (this) {
         Screen.Home -> "home"
+        Screen.Shorts -> "shorts"
         Screen.Search -> "search"
         Screen.Library -> "library"
         is Screen.ChannelView -> "channel:$url"
@@ -133,6 +135,7 @@ private fun Browse(
                 keep(screen.key) {
                     when (screen) {
                         Screen.Home -> TvHome(vm, actions, memory)
+                        Screen.Shorts -> TvShorts(vm, actions, memory)
                         Screen.Search -> TvSearch(vm, actions, memory)
                         // A television keeps what was saved and watched on its library screen.
                         Screen.Library, Screen.Saved, Screen.History -> TvLibrary(vm, actions, memory)
@@ -183,6 +186,7 @@ private fun Rail(vm: AppViewModel, playing: NowPlaying?, selected: FocusRequeste
             }
             item("Buscar", Icons.Rounded.Search, Screen.Search)
             item("Inicio", Icons.Rounded.Home, Screen.Home)
+            item("Shorts", ShortsOutlined, Screen.Shorts)
             item("Biblioteca", Icons.Rounded.VideoLibrary, Screen.Library)
             if (playing != null) {
                 RailItem("Reanudar", Icons.Rounded.PlayCircle, false, Modifier) {

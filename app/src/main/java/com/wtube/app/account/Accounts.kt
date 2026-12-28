@@ -3,6 +3,8 @@ package com.wtube.app.account
 import android.content.Context
 import android.util.Log
 import com.wtube.app.data.Channel
+import com.wtube.app.data.ShortVideo
+import com.wtube.app.data.ShortsPage
 import com.wtube.app.data.account.Cookies
 import com.wtube.app.data.account.InnerTube
 import com.wtube.app.data.account.Profile
@@ -91,6 +93,15 @@ class Accounts(
         WebData.clearForGood(context)
         onSignedOut()
     }
+
+    /** For what YouTube also gives without an account. */
+    private val visitor by lazy { YouTubeAccount(InnerTube(null, country)) }
+
+    /** A page of the Shorts feed: the account's, or the general one. */
+    suspend fun shorts(next: String?): ShortsPage = use { it.shorts(next) } ?: visitor.shorts(next)
+
+    suspend fun shortDetails(short: ShortVideo): ShortVideo =
+        use { it.shortDetails(short) } ?: visitor.shortDetails(short)
 
     /**
      * Runs [block] as the account. Returns null when there is none, or when YouTube no longer

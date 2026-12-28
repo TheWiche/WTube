@@ -14,10 +14,12 @@ import com.wtube.app.WTubeApp
 import com.wtube.app.data.Channel
 import com.wtube.app.data.ChannelPage
 import com.wtube.app.data.Feed
+import com.wtube.app.data.ShortVideo
 import com.wtube.app.data.Video
 import com.wtube.app.data.account.Playlist
 import com.wtube.app.data.account.YouTubeAccount
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,12 +29,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
     data object Library : Screen
+
+    /** The feed of vertical videos. */
+    data object Shorts : Screen
     data class ChannelView(val url: String, val name: String) : Screen
 
     /** A list of the account: watch later, liked videos, its history or one of its playlists. */
@@ -48,7 +54,7 @@ sealed interface Screen {
     data object History : Screen
 
     /** Tabs replace each other; the rest stack on top of them. */
-    val isTab: Boolean get() = this == Home || this == Search || this == Library
+    val isTab: Boolean get() = this == Home || this == Shorts || this == Search || this == Library
 }
 
 enum class Category(val label: String, val query: String?, val needsAccount: Boolean = false) {
@@ -101,6 +107,15 @@ data class SearchState(
 
 data class ChannelState(val page: ChannelPage? = null, val loading: Boolean = true, val error: String? = null)
 
+/** The Shorts read so far. */
+data class ShortsState(
+    val videos: List<ShortVideo> = emptyList(),
+    val next: String? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val moreFailed: Boolean = false
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as WTubeApp
     val youtube = app.youtube
@@ -108,6 +123,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val engine = app.engine
     val settings = app.settings
     val accounts = app.accounts
+    val updater = app.updater
 
     val backStack = mutableStateListOf<Screen>(Screen.Home)
     val screen: Screen get() = backStack.last()
@@ -130,6 +146,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val collections = mutableStateMapOf<String, CollectionState>()
     var accountLists by mutableStateOf(AccountLists())
         private set
+
+    /** Kept while the app is open, so that coming back to Shorts finds the same place. */
+    var shorts by mutableStateOf(ShortsState())
+        private set
+    var shortsIndex by mutableIntStateOf(0)
+    private var shortsJob: Job? = null
+    /** The Shorts whose details have been asked for. */
+    private val askedShorts = HashSet<String>()
 
     private val feedJobs = HashMap<Category, Job>()
     private val moreJobs = HashMap<Category, Job>()
@@ -156,6 +180,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         collectionJobs.clear()
         collections.clear()
         accountLists = AccountLists()
+        shortsJob?.cancel()
+        shorts = ShortsState()
+        shortsIndex = 0
+        askedShorts.clear()
         backStack.removeAll { it is Screen.Collection || it is Screen.CategoryList && it.category.needsAccount }
         library.cachedFeed = emptyList()
         feeds.clear()
@@ -173,6 +201,96 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         settings.backgroundPlayback = true
         playerExpanded = false
         engine.play(video)
+    }
+
+    /** A new search, on top of whatever is showing. */
+    fun openSearch() {
+        playerExpanded = false
+        typeSearch("")
+        if (screen != Screen.Search) backStack.add(Screen.Search)
+    }
+
+    /** Reads the start of the Shorts feed, unless it is there already; [again] reads it anew. */
+    fun loadShorts(again: Boolean = false) {
+        if (!again && (shorts.videos.isNotEmpty() || shortsJob?.isActive == true)) return
+        shortsJob?.cancel()
+        shorts = ShortsState(loading = true)
+        shortsIndex = 0
+        askedShorts.clear()
+        shortsJob = viewModelScope.launch {
+            shorts = try {
+                val page = accounts.shorts(null)
+                if (page.shorts.isEmpty()) ShortsState(error = "No llegó ningún Short. Revisa tu internet.")
+                else ShortsState(page.shorts.distinctBy { it.id }, page.next)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot read the Shorts", e)
+                ShortsState(error = "No se pudieron cargar los Shorts. Revisa tu internet.")
+            }
+        }
+    }
+
+    /** Asks for more Shorts, before the end of what there is comes into view. */
+    fun moreShorts() {
+        val token = shorts.next ?: return
+        if (shortsJob?.isActive == true) return
+        shorts = shorts.copy(moreFailed = false)
+        shortsJob = viewModelScope.launch {
+            try {
+                val known = shorts.videos.mapTo(HashSet()) { it.id }
+                var next: String? = token
+                var added = emptyList<ShortVideo>()
+                var tries = 0
+                // Pages repeat some Shorts. One with nothing new is skipped, a few of them end the feed.
+                while (added.isEmpty() && next != null && tries++ < 3) {
+                    val page = accounts.shorts(next)
+                    added = page.shorts.filter { known.add(it.id) }
+                    next = page.next
+                }
+                shorts = shorts.copy(videos = shorts.videos + added, next = next.takeIf { added.isNotEmpty() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot read more Shorts", e)
+                shorts = shorts.copy(moreFailed = true)
+            }
+        }
+    }
+
+    /** Gets the title and channel of the Short at [index], if the feed did not bring them. */
+    fun detailShort(index: Int) {
+        val short = shorts.videos.getOrNull(index) ?: return
+        if (short.detailed || !askedShorts.add(short.id)) return
+        viewModelScope.launch {
+            val detailed = quietlyRead { accounts.shortDetails(short) }
+            if (detailed == null) askedShorts.remove(short.id)
+            else shorts = shorts.copy(videos = shorts.videos.map { if (it.id == detailed.id) detailed else it })
+        }
+    }
+
+    /** With an account: whether the Short on screen is liked and its channel followed. */
+    fun learnShort(id: String) {
+        viewModelScope.launch {
+            val since = accounts.mark()
+            val info = quietlyRead { accounts.use { it.watch(id) } } ?: return@launch
+            accounts.noteWatch(id, info, since)
+        }
+    }
+
+    /** Records in the account's history that [watchedMs] of a Short were watched. */
+    fun watchedShort(id: String, watchedMs: Long) {
+        if (accounts.current.value == null || !settings.syncHistory) return
+        viewModelScope.launch {
+            val tracker = quietlyRead { accounts.use { it.tracker(id) } } ?: return@launch
+            quietlyRead {
+                withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    tracker.started(0.0, now - watchedMs)
+                    tracker.progress(watchedMs / 1000.0, playing = false, nowMs = now)
+                }
+            }
+        }
     }
 
     fun navigate(target: Screen) {

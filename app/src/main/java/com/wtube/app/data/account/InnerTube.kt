@@ -35,10 +35,10 @@ class InnerTube(
     private val onCookiesChanged: () -> Unit = {},
     private val clientVersion: () -> String = { YoutubeParsingHelper.getClientVersion() }
 ) {
-    fun post(endpoint: String, body: JsonObject.() -> Unit): JsonObject {
+    fun post(endpoint: String, language: String = LANGUAGE, body: JsonObject.() -> Unit): JsonObject {
         val version = clientVersion()
         val request = JsonObject().also { root ->
-            root["context"] = context(version)
+            root["context"] = context(version, language)
             root.body()
         }
         val connection = open(URL("${SapisidAuth.ORIGIN}/youtubei/v1/$endpoint?prettyPrint=false"))
@@ -109,11 +109,11 @@ class InnerTube(
         if (set.isNotEmpty() && cookies.update(set)) onCookiesChanged()
     }
 
-    private fun context(version: String) = JsonObject().also { context ->
+    private fun context(version: String, language: String) = JsonObject().also { context ->
         context["client"] = JsonObject().also {
             it["clientName"] = "WEB"
             it["clientVersion"] = version
-            it["hl"] = LANGUAGE
+            it["hl"] = language
             it["gl"] = country
             it["platform"] = "DESKTOP"
         }

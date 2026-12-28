@@ -6,7 +6,9 @@ Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anunci
 
 - Inicio con un vídeo destacado arriba y una fila para cada cosa: seguir viendo, para ti, suscripciones,
   tendencias, música, tecnología, gaming, noticias y en directo. El título de una fila la abre entera.
-- Búsqueda con sugerencias y páginas de canal.
+- Buscador arriba, con sugerencias, y páginas de canal.
+- Shorts a pantalla completa: se pasa al siguiente deslizando hacia arriba y se pausa con un toque. El
+  siguiente ya está preparado.
 - Mantener pulsado un vídeo permite guardarlo, compartirlo o ir a su canal.
 - Reproductor propio (Media3/ExoPlayer) con calidad, velocidad, pantalla completa, ventana flotante y reproductor mini.
 - Todas las calidades que tenga el vídeo, hasta 4K y 60 fotogramas, si el teléfono puede decodificarlas. La
@@ -19,8 +21,9 @@ Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anunci
 - Suscripciones, guardados, historial y «seguir viendo», en el teléfono.
 - Importa tus suscripciones desde Google Takeout (`subscriptions.csv`).
 - Temporizador para pausar y enlaces de YouTube compartidos a la app.
+- Se actualiza sola desde la propia app.
 
-No incluye comentarios, Shorts ni descargas.
+No incluye comentarios ni descargas de vídeos.
 
 ## En el televisor
 
@@ -32,6 +35,7 @@ pensada para el mando.
 - Con los controles ocultos, OK pausa, izquierda y derecha retroceden y adelantan (manteniendo, más
   rápido) y arriba o abajo muestran los controles. También sirven las teclas multimedia del mando.
 - En los controles están la calidad, la velocidad, el temporizador y los vídeos siguientes.
+- En Shorts, arriba y abajo cambian de vídeo, OK pausa y a los lados están el canal y los botones.
 - Mantener OK sobre un vídeo permite guardarlo o ir a su canal.
 - Para iniciar sesión, la página de Google se maneja con un puntero que mueven las flechas.
 - Al salir de la app, el vídeo se pausa. Se puede cambiar en Ajustes o en el propio reproductor.
@@ -56,6 +60,22 @@ Cómo funciona:
 
 Ten en cuenta que YouTube no permite oficialmente apps de terceros con tu cuenta: podría restringirla, y
 Google puede negarse a iniciar sesión dentro de una app. Conviene usar una cuenta secundaria.
+
+## Actualizaciones
+
+Al abrirse, la app mira el último release publicado en este repositorio. Si es más nuevo, lo ofrece, lo
+descarga y comprueba que llegó entero y firmado con la misma clave; después se abre encima el instalador
+de Android. La primera vez Android pide permiso para que WTube instale apps. También se puede buscar a
+mano en Biblioteca → Ajustes → «Actualizaciones».
+
+Para publicar una versión que las apps instaladas encuentren:
+
+1. Sube `versionCode` y `versionName` en `app/build.gradle.kts` y compila con la clave del proyecto.
+2. Crea un release (ni borrador ni preliminar) con la etiqueta `vX.Y.Z` y el APK adjunto. Lo que diga el
+   release antes de «## Instalar» es lo que la app enseña como novedades.
+
+La versión 0.6.0 y las anteriores no tienen actualizador: desde ellas hay que instalar la nueva a mano
+una vez.
 
 ## Compilar
 

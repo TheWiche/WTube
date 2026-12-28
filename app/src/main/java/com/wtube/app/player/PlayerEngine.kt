@@ -4,43 +4,30 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.dash.DashMediaSource
-import androidx.media3.exoplayer.dash.manifest.DashManifestParser
-import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import com.wtube.app.Settings
 import com.wtube.app.account.Accounts
 import com.wtube.app.data.Library
 import com.wtube.app.data.PlayableStream
-import com.wtube.app.data.Track
 import com.wtube.app.data.Video
 import com.wtube.app.data.YouTubeRepository
 import com.wtube.app.data.account.WatchTracker
-import com.wtube.app.data.dashManifest
-import com.wtube.app.data.ladder
 import com.wtube.app.data.qualityLabel
 import com.wtube.app.data.qualityOf
 import com.wtube.app.ui.MainActivity
@@ -117,7 +104,7 @@ class PlayerEngine(
                 VideoSelectionFactory({ videoUnwatched }, { wantedLabel }, { automaticLimit })
             )
         )
-        .setMediaSourceFactory(SourceFactory(context, DefaultMediaSourceFactory(context)))
+        .setMediaSourceFactory(SourceFactory(context))
         .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(context)).build())
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -229,7 +216,7 @@ class PlayerEngine(
         loadJob = scope.launch {
             try {
                 val stream = youtube.stream(video.id)
-                val item = mediaItem(stream) ?: error("Este vídeo no tiene un formato compatible")
+                val item = mediaItem(stream, separate = !lowered(stream)) ?: error("Este vídeo no tiene un formato compatible")
                 queued[video.id] = stream
                 _now.value = NowPlaying(merge(video, stream.video), stream, lowered = lowered(stream))
                 player.setMediaItem(item, startMs)
@@ -480,7 +467,7 @@ class PlayerEngine(
                 val candidate = _upNext.value.firstOrNull() ?: return@launch
                 try {
                     val stream = youtube.stream(candidate.id)
-                    val item = mediaItem(stream)
+                    val item = mediaItem(stream, separate = !lowered(stream))
                     if (item != null) {
                         if (settings.autoplay && player.mediaItemCount == player.currentMediaItemIndex + 1) {
                             queued[candidate.id] = stream
@@ -499,45 +486,12 @@ class PlayerEngine(
         }
     }
 
-    private fun mediaItem(stream: PlayableStream): MediaItem? {
-        val video = stream.video
-        val builder = MediaItem.Builder()
-            .setMediaId(video.id)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(video.title)
-                    .setArtist(video.channel)
-                    .setArtworkUri(video.thumbnail.takeIf { it.isNotEmpty() }?.let(Uri::parse))
-                    .build()
-            )
-        val adaptive = stream.adaptive?.takeUnless { lowered(stream) }
-        val sizes = adaptive?.let { ladder(it.video, ::decodesInHardware) }.orEmpty()
-        return when {
-            adaptive != null && sizes.isNotEmpty() -> {
-                val manifest = dashManifest(adaptive.durationMs, sizes, adaptive.audio)
-                builder.setUri(video.url).setMimeType(MimeTypes.APPLICATION_MPD).setTag(Manifest(manifest)).build()
-            }
-            stream.hlsUrl != null ->
-                builder.setUri(stream.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-            stream.videoUrl != null && stream.audioUrl != null ->
-                builder.setUri(stream.videoUrl).setTag(AudioSource(stream.audioUrl)).build()
-            else -> null
-        }
-    }
-
     /**
      * Whether this video's separate files are left alone: they failed for it, or for so many videos
      * that something is wrong with all of them.
      */
     private fun lowered(stream: PlayableStream): Boolean =
         stream.adaptive != null && (stream.video.id in noSeparateFiles || noSeparateFiles.size >= MAX_FAILED_VIDEOS)
-
-    private fun decodesInHardware(track: Track): Boolean = runCatching {
-        val mimeType = MimeTypes.getMediaMimeType(track.codecs) ?: return false
-        MediaCodecUtil.getDecoderInfos(mimeType, false, false).any {
-            it.hardwareAccelerated && it.isVideoSizeAndRateSupportedV21(track.width, track.height, track.fps.toDouble())
-        }
-    }.getOrDefault(false)
 
     /** Keeps what the list already knew when the extraction does not report it. */
     private fun merge(listed: Video, extracted: Video) = extracted.copy(
@@ -550,16 +504,6 @@ class PlayerEngine(
         val current = _now.value ?: return
         if (current.stream == null) return
         library.recordWatch(current.video, if (current.video.live) 0 else position)
-    }
-
-    private fun describe(error: Exception): String = when {
-        error is java.io.IOException -> "Sin conexión. Revisa tu internet."
-        error.javaClass.simpleName.contains("ReCaptcha") -> "YouTube pide un captcha. Prueba más tarde."
-        error.javaClass.simpleName.contains("AgeRestricted") -> "Vídeo con restricción de edad: WTube no puede reproducirlo."
-        // The extractor's client gets nothing for some public videos, "made for kids" ones among them.
-        error.javaClass.simpleName == "ContentNotAvailableException" ->
-            "YouTube no deja reproducir este vídeo aquí (pasa con algunos vídeos para niños)."
-        else -> error.message ?: "No se pudo reproducir este vídeo"
     }
 
     private inner class Listener : Player.Listener {
@@ -647,7 +591,7 @@ class PlayerEngine(
             Log.w(TAG, "Playback failed for ${current.video.id}", error)
             val position = player.currentPosition
             youtube.forget(current.video.id)
-            val separate = player.currentMediaItem?.localConfiguration?.tag is Manifest
+            val separate = player.currentMediaItem?.localConfiguration?.tag is DashManifest
             if (separate && error.errorCode !in NO_CONNECTION) {
                 noSeparateFiles.add(current.video.id)
                 load(current.video, position)
@@ -661,34 +605,6 @@ class PlayerEngine(
                 load(current.video, position)
             } else {
                 _now.value = NowPlaying(current.video, error = "Error de reproducción (${error.errorCodeName})")
-            }
-        }
-    }
-
-    private data class AudioSource(val url: String)
-
-    private data class Manifest(val xml: String)
-
-    /**
-     * Builds what each item needs: our own DASH manifest, or separate video and audio streams played
-     * together, for videos with neither an index nor HLS.
-     */
-    private class SourceFactory(context: Context, private val default: DefaultMediaSourceFactory) :
-        MediaSource.Factory by default {
-        private val dash = DashMediaSource.Factory(DefaultDataSource.Factory(context))
-
-        override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-            val configuration = mediaItem.localConfiguration
-            return when (val tag = configuration?.tag) {
-                is Manifest -> dash.createMediaSource(
-                    DashManifestParser().parse(configuration.uri, tag.xml.byteInputStream()),
-                    mediaItem
-                )
-                is AudioSource -> MergingMediaSource(
-                    default.createMediaSource(mediaItem),
-                    default.createMediaSource(MediaItem.fromUri(tag.url))
-                )
-                else -> default.createMediaSource(mediaItem)
             }
         }
     }
