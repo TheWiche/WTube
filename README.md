@@ -4,7 +4,10 @@ Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anunci
 
 ## Qué hace
 
-- Inicio, tendencias, categorías, búsqueda con sugerencias y páginas de canal.
+- Inicio con un vídeo destacado arriba y una fila para cada cosa: seguir viendo, para ti, suscripciones,
+  tendencias, música, tecnología, gaming, noticias y en directo. El título de una fila la abre entera.
+- Búsqueda con sugerencias y páginas de canal.
+- Mantener pulsado un vídeo permite guardarlo, compartirlo o ir a su canal.
 - Reproductor propio (Media3/ExoPlayer) con calidad, velocidad, pantalla completa, ventana flotante y reproductor mini.
 - Todas las calidades que tenga el vídeo, hasta 4K y 60 fotogramas, si el teléfono puede decodificarlas. La
   automática no pasa de la resolución de la pantalla; en el menú del reproductor o en Ajustes («Calidad por
@@ -24,7 +27,8 @@ No incluye comentarios, Shorts ni descargas.
 El mismo APK sirve para el teléfono y para Android TV o Google TV: en un televisor arranca una interfaz
 pensada para el mando.
 
-- Menú a la izquierda, rejillas de vídeos y «Seguir viendo».
+- Menú de iconos a la izquierda. El vídeo señalado llena el fondo con sus datos y debajo están las mismas
+  filas que en el teléfono; la última tarjeta de cada una la abre entera.
 - Con los controles ocultos, OK pausa, izquierda y derecha retroceden y adelantan (manteniendo, más
   rápido) y arriba o abajo muestran los controles. También sirven las teclas multimedia del mando.
 - En los controles están la calidad, la velocidad, el temporizador y los vídeos siguientes.

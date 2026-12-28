@@ -1,7 +1,6 @@
 package com.wtube.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,9 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wtube.app.data.Channel
@@ -49,20 +46,7 @@ fun ChannelScreen(
     LaunchedEffect(account?.api) { vm.loadAccountLists() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowBack,
-                "Atrás",
-                Modifier.clip(CircleShape).clickable { vm.back() }.padding(12.dp)
-            )
-            Text(
-                page?.channel?.name ?: target.name,
-                Modifier.padding(start = 4.dp, end = 16.dp),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        ScreenTitle(page?.channel?.name ?: target.name, { vm.back() })
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = bottomPadding) {
             if (page != null) {
@@ -73,11 +57,16 @@ fun ChannelScreen(
                         AsyncImage(
                             page.banner,
                             null,
-                            Modifier.fillMaxWidth().aspectRatio(3.6f).background(Panel),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .aspectRatio(3.6f)
+                                .clip(RoundedCornerShape(CardCorner))
+                                .background(Panel),
                             contentScale = ContentScale.Crop
                         )
                     }
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(channel.avatar, channel.name, 72.dp)
                         Column(Modifier.padding(start = 16.dp)) {
                             Text(channel.name, style = MaterialTheme.typography.headlineSmall)
@@ -92,7 +81,7 @@ fun ChannelScreen(
                     }
                     SubscribeButton(
                         subscription.subscribed,
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                         subscription.toggle
                     )
                     SectionHeader("Vídeos")

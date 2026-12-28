@@ -3,6 +3,7 @@ package com.wtube.app.ui
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +38,17 @@ sealed interface Screen {
     /** A list of the account: watch later, liked videos, its history or one of its playlists. */
     data class Collection(val browseId: String, val title: String) : Screen
 
+    /** Everything in one row of the home screen, as a list that goes on. */
+    data class CategoryList(val category: Category) : Screen
+
+    /** What was saved on this device. */
+    data object Saved : Screen
+
+    /** What was watched on this device. */
+    data object History : Screen
+
     /** Tabs replace each other; the rest stack on top of them. */
-    val isTab: Boolean get() = this !is ChannelView && this !is Collection
+    val isTab: Boolean get() = this == Home || this == Search || this == Library
 }
 
 enum class Category(val label: String, val query: String?, val needsAccount: Boolean = false) {
@@ -104,11 +114,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     var playerExpanded by mutableStateOf(false)
 
-    var category by mutableStateOf(Category.FOR_YOU)
+    /** Goes up when the account changes: rows read before then are read again. */
+    var accountVersion by mutableIntStateOf(0)
         private set
-    var home by mutableStateOf(FeedState(library.cachedFeed))
-        private set
-    /** Goes up each time the home screen receives a new list, so it can start at the top. */
+    /** The rows of the home screen, each read when it is first looked at. */
+    private val feeds = mutableStateMapOf(Category.FOR_YOU to FeedState(library.cachedFeed))
+    /** The recommendations, which lead the home screen. */
+    val home: FeedState get() = feed(Category.FOR_YOU)
+    /** Goes up each time new recommendations arrive, so the home screen can start at the top. */
     var homeVersion by mutableStateOf(0)
         private set
     var search by mutableStateOf(SearchState())
@@ -118,8 +131,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var accountLists by mutableStateOf(AccountLists())
         private set
 
-    private var homeJob: Job? = null
-    private var homeMoreJob: Job? = null
+    private val feedJobs = HashMap<Category, Job>()
+    private val moreJobs = HashMap<Category, Job>()
     private var listsJob: Job? = null
     private val collectionJobs = ArrayList<Job>()
     private var suggestionJob: Job? = null
@@ -134,23 +147,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Everything on screen that belonged to the other account, or to none, goes. */
     private fun onAccountChanged() {
-        homeJob?.cancel()
-        homeMoreJob?.cancel()
+        feedJobs.values.forEach { it.cancel() }
+        moreJobs.values.forEach { it.cancel() }
+        feedJobs.clear()
+        moreJobs.clear()
         listsJob?.cancel()
         collectionJobs.forEach { it.cancel() }
         collectionJobs.clear()
         collections.clear()
         accountLists = AccountLists()
-        backStack.removeAll { it is Screen.Collection }
-        if (category.needsAccount) category = Category.FOR_YOU
+        backStack.removeAll { it is Screen.Collection || it is Screen.CategoryList && it.category.needsAccount }
         library.cachedFeed = emptyList()
-        home = FeedState()
+        feeds.clear()
+        accountVersion++
         refreshHome()
     }
 
     fun open(video: Video) {
         engine.play(video)
         playerExpanded = true
+    }
+
+    /** Plays [video] without opening the player, and keeps it going with the screen off. */
+    fun listen(video: Video) {
+        settings.backgroundPlayback = true
+        playerExpanded = false
+        engine.play(video)
     }
 
     fun navigate(target: Screen) {
@@ -176,37 +198,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (channels[url]?.page == null) loadChannel(url)
     }
 
-    fun selectCategory(value: Category) {
-        if (value == category) return refreshHome()
-        category = value
-        home = FeedState(if (value == Category.FOR_YOU) library.cachedFeed else emptyList())
-        refreshHome()
-    }
+    fun feed(category: Category): FeedState = feeds[category] ?: FeedState(loading = true)
 
-    fun refreshHome() {
-        val target = category
-        homeJob?.cancel()
-        homeMoreJob?.cancel()
-        home = home.copy(loading = true, error = null)
-        homeJob = viewModelScope.launch {
+    /** Reads a row of the home screen, unless it is there already; [again] reads it anew. */
+    fun loadFeed(category: Category, again: Boolean = false) {
+        val old = feeds[category]
+        if (!again && old != null && (old.videos.isNotEmpty() || feedJobs[category]?.isActive == true)) return
+        feedJobs[category]?.cancel()
+        moreJobs[category]?.cancel()
+        feeds[category] = (old ?: FeedState()).copy(loading = true, error = null)
+        feedJobs[category] = viewModelScope.launch {
             try {
-                val feed = homeFeed(target)
+                val feed = homeFeed(category)
                 if (feed.videos.isEmpty()) {
-                    home = home.copy(loading = false, error = "No llegó ningún vídeo. Revisa tu internet.", next = null)
+                    feeds[category] = feed(category).copy(
+                        loading = false,
+                        error = "No llegó ningún vídeo. Revisa tu internet.",
+                        next = null
+                    )
                     return@launch
                 }
-                home = feed
-                homeVersion++
-                if (target == Category.FOR_YOU) library.cachedFeed = feed.videos
-                // The first cards are the likeliest taps: have their streams ready.
-                feed.videos.take(2).forEach { youtube.prefetch(it.id) }
+                feeds[category] = feed
+                if (category == Category.FOR_YOU) {
+                    homeVersion++
+                    library.cachedFeed = feed.videos
+                    // The first cards are the likeliest taps: have their streams ready.
+                    feed.videos.take(2).forEach { youtube.prefetch(it.id) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Cannot load the home screen", e)
-                home = home.copy(loading = false, error = "No se pudo cargar. Revisa tu internet.")
+                Log.w(TAG, "Cannot load a row of the home screen", e)
+                feeds[category] = feed(category).copy(loading = false, error = "No se pudo cargar. Revisa tu internet.")
             }
         }
+    }
+
+    /** Reads the recommendations anew, and every row that has been looked at. */
+    fun refreshHome() {
+        (feeds.keys + Category.FOR_YOU).toList().forEach { loadFeed(it, again = true) }
+    }
+
+    fun openFeed(category: Category) {
+        playerExpanded = false
+        navigate(Screen.CategoryList(category))
+        loadFeed(category)
     }
 
     private suspend fun homeFeed(target: Category): FeedState = when (target) {
@@ -233,14 +269,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return FeedState(forYou(), notice = notice)
     }
 
-    fun homeMore() {
-        val first = home.next ?: return
-        if (home.loading || homeMoreJob?.isActive == true) return
-        home = home.copy(moreFailed = false)
-        homeMoreJob = viewModelScope.launch {
-            val page = morePages(home.videos, first)
-            home = if (page == null) home.copy(moreFailed = true)
-            else home.copy(videos = home.videos + page.first, next = page.second)
+    /** The next page of a row, for the rows that have one. */
+    fun feedMore(category: Category) {
+        val state = feeds[category] ?: return
+        val first = state.next ?: return
+        if (state.loading || moreJobs[category]?.isActive == true) return
+        feeds[category] = state.copy(moreFailed = false)
+        moreJobs[category] = viewModelScope.launch {
+            val page = morePages(state.videos, first)
+            val current = feeds[category] ?: return@launch
+            feeds[category] = if (page == null) current.copy(moreFailed = true)
+            else current.copy(videos = current.videos + page.first, next = page.second)
         }
     }
 

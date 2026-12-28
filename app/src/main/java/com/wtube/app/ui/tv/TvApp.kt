@@ -1,6 +1,7 @@
 package com.wtube.app.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,16 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -43,6 +42,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
@@ -54,13 +54,15 @@ import com.wtube.app.R
 import com.wtube.app.player.NowPlaying
 import com.wtube.app.ui.AppViewModel
 import com.wtube.app.ui.Bg
-import com.wtube.app.ui.Fill
+import com.wtube.app.ui.Glass
 import com.wtube.app.ui.Ink
 import com.wtube.app.ui.Muted
 import com.wtube.app.ui.Screen
 import com.wtube.app.ui.VideoActions
 
-/** The app on a television: a menu on the left, grids to walk with the remote, and the player. */
+private val RailWidth = 84.dp
+
+/** The app on a television: a menu on the left, rows and grids to walk with the remote, and the player. */
 @Composable
 fun TvApp(vm: AppViewModel, actions: VideoActions) {
     val now by vm.engine.now.collectAsState()
@@ -87,6 +89,9 @@ val Screen.key: String
         Screen.Library -> "library"
         is Screen.ChannelView -> "channel:$url"
         is Screen.Collection -> "list:$browseId"
+        is Screen.CategoryList -> "category:" + category.name
+        Screen.Saved -> "saved"
+        Screen.History -> "history"
     }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -129,9 +134,11 @@ private fun Browse(
                     when (screen) {
                         Screen.Home -> TvHome(vm, actions, memory)
                         Screen.Search -> TvSearch(vm, actions, memory)
-                        Screen.Library -> TvLibrary(vm, actions, memory)
+                        // A television keeps what was saved and watched on its library screen.
+                        Screen.Library, Screen.Saved, Screen.History -> TvLibrary(vm, actions, memory)
                         is Screen.ChannelView -> TvChannel(vm, screen, actions, memory)
                         is Screen.Collection -> TvCollection(vm, screen, actions, memory)
+                        is Screen.CategoryList -> TvCategory(vm, screen, actions, memory)
                     }
                 }
             }
@@ -149,51 +156,62 @@ private fun Rail(vm: AppViewModel, playing: NowPlaying?, selected: FocusRequeste
         if (vm.screen == target) focus.moveFocus(FocusDirection.Right) else vm.navigate(target)
     }
 
-    Column(
+    Box(
         Modifier
             .fillMaxHeight()
-            .width(112.dp)
-            .padding(start = 20.dp, top = TvEdgeY, bottom = TvEdgeY)
+            .width(RailWidth)
+            .padding(top = TvEdgeY + 8.dp, bottom = TvEdgeY)
             // Coming from the content, the remote lands on the section being shown.
             .focusProperties { onEnter = { runCatching { selected.requestFocus() } } }
-            .focusGroup(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+            .focusGroup()
     ) {
-        Icon(painterResource(R.drawable.ic_mark), "WTube", Modifier.padding(bottom = 16.dp).size(34.dp), tint = Ink)
-
-        @Composable
-        fun item(label: String, icon: ImageVector, target: Screen) {
-            val here = current == target
-            RailItem(label, icon, here, if (here) Modifier.focusRequester(selected) else Modifier) { go(target) }
-        }
-        item("Buscar", Icons.Rounded.Search, Screen.Search)
-        item("Inicio", Icons.Rounded.Home, Screen.Home)
-        item("Biblioteca", Icons.Rounded.VideoLibrary, Screen.Library)
-        if (playing != null) {
-            RailItem("Reanudar", Icons.Rounded.PlayCircle, false, Modifier) {
-                vm.playerExpanded = true
-                vm.engine.player.play()
+        Icon(
+            painterResource(R.drawable.ic_mark),
+            "WTube",
+            Modifier.align(Alignment.TopCenter).size(30.dp),
+            tint = Ink
+        )
+        Column(
+            Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            @Composable
+            fun item(label: String, icon: ImageVector, target: Screen) {
+                val here = current == target
+                RailItem(label, icon, here, if (here) Modifier.focusRequester(selected) else Modifier) { go(target) }
+            }
+            item("Buscar", Icons.Rounded.Search, Screen.Search)
+            item("Inicio", Icons.Rounded.Home, Screen.Home)
+            item("Biblioteca", Icons.Rounded.VideoLibrary, Screen.Library)
+            if (playing != null) {
+                RailItem("Reanudar", Icons.Rounded.PlayCircle, false, Modifier) {
+                    vm.playerExpanded = true
+                    vm.engine.player.play()
+                }
             }
         }
     }
 }
 
+/** A round icon: solid with the remote on it, faintly filled for the section being shown. */
 @Composable
 private fun RailItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val color = if (focused) Bg else if (selected) Ink else Muted
-    Column(
+    val scale by animateFloatAsState(if (focused) 1.14f else 1f, label = "rail")
+    Box(
         modifier
-            .width(86.dp)
+            .size(46.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (focused) Ink else if (selected) Fill else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .clip(CircleShape)
+            .background(if (focused) Ink else if (selected) Glass else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = color)
-        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = color)
+        Icon(icon, label, Modifier.size(24.dp), tint = if (focused) Bg else if (selected) Ink else Muted)
     }
 }

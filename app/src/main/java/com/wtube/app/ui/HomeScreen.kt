@@ -1,143 +1,379 @@
 package com.wtube.app.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wtube.app.R
+import com.wtube.app.data.HistoryEntry
+import com.wtube.app.data.Video
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/** How many videos take turns at the top of the home screen. */
+private const val FEATURED = 5
+private const val TURN_MS = 7_000L
+/** How many videos a row holds; the rest are behind its title. */
+internal const val ROW_LIMIT = 20
+
+/** One video featured large at the top, then a row for each kind of thing to watch. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingValues) {
-    val state = vm.home
+    val home = vm.home
     val progress = progressById(vm)
     val history by vm.library.history.collectAsState()
     val account by vm.accounts.current.collectAsState()
-    val categories = Category.entries.filter { !it.needsAccount || account != null }
-    val resume = if (vm.category == Category.FOR_YOU) history.unfinished() else emptyList()
+    val unfinished = history.unfinished()
+    // What was left half way leads; the recommendations follow it.
+    val resume = unfinished.firstOrNull()
+    val featured = remember(resume?.video?.id, home.videos) {
+        (listOfNotNull(resume?.video) + home.videos).distinctBy { it.id }.take(FEATURED)
+    }
+    val shown = remember(featured) { featured.mapTo(HashSet()) { it.id } }
+    val others = unfinished.filter { it.video.id !in shown }
+    val rows = Category.entries.filter { it != Category.FOR_YOU && (!it.needsAccount || account != null) }
+
     val list = rememberLazyListState()
-    // Without this, a refreshed list stays anchored to whichever card was first before.
-    LaunchedEffect(vm.homeVersion) {
-        if (list.firstVisibleItemIndex < 3) list.scrollToItem(0)
-    }
-    LaunchedEffect(vm.category) {
-        if (list.firstVisibleItemIndex > 1) list.scrollToItem(1)
-    }
+    LaunchedEffect(vm.homeVersion) { if (list.firstVisibleItemIndex == 0) list.scrollToItem(0) }
+    val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 60 } }
+    val refresh = rememberPullToRefreshState()
+    val refreshing = home.loading && home.videos.isNotEmpty()
 
-    PullToRefreshBox(
-        isRefreshing = state.loading && state.videos.isNotEmpty(),
-        onRefresh = vm::refreshHome,
-        modifier = Modifier.fillMaxSize().statusBarsPadding()
-    ) {
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = bottomPadding) {
-            item {
-                Row(
-                    Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(painterResource(R.drawable.ic_mark), null, Modifier.size(28.dp), tint = Ink)
-                    Text("WTube", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.headlineMedium)
-                }
+    Box(Modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = vm::refreshHome,
+            modifier = Modifier.fillMaxSize(),
+            state = refresh,
+            indicator = {
+                PullToRefreshDefaults.Indicator(refresh, refreshing, Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
-            stickyHeader { CategoryTabs(categories, vm.category, vm::selectCategory) }
-            state.notice?.let { notice ->
-                item(key = "notice") {
-                    Text(
-                        notice,
-                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Muted
-                    )
+        ) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = bottomPadding) {
+                item(key = "featured") { Featured(vm, actions, featured, progress, resume) }
+                home.notice?.let { notice ->
+                    item(key = "notice") {
+                        Text(
+                            notice,
+                            Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted
+                        )
+                    }
                 }
-            }
-
-            if (state.videos.isEmpty()) {
-                if (state.loading) {
-                    items(3) { CardSkeleton() }
-                } else {
-                    item { Message("Nada por aquí", state.error.orEmpty(), "Reintentar", vm::refreshHome) }
-                }
-            } else {
-                // The first video leads, then what was left half way, then everything else.
-                val first = state.videos.first()
-                item(key = first.id) { VideoCard(first, actions, progress[first.id] ?: 0f) }
-                if (resume.isNotEmpty()) {
+                if (others.isNotEmpty()) {
                     item(key = "resume") {
-                        Column(Modifier.padding(bottom = 22.dp)) {
-                            SectionHeader("Seguir viendo")
-                            ContinueShelf(resume, actions)
+                        Column {
+                            SectionHeader("Seguir viendo", onOpen = { vm.navigate(Screen.History) })
+                            ContinueShelf(others, actions)
                         }
                     }
                 }
-                items(state.videos.drop(1), key = { it.id }) { video ->
-                    VideoCard(video, actions, progress[video.id] ?: 0f)
+                item(key = Category.FOR_YOU.name) {
+                    HomeRow(vm, Category.FOR_YOU, actions, progress, except = shown)
                 }
-                if (state.next != null) {
-                    item(key = "more") { MoreRow(state.videos.size, state.moreFailed, vm::homeMore) }
+                items(rows, key = { it.name }) { HomeRow(vm, it, actions, progress) }
+            }
+        }
+        // Once the picture at the top has gone by, the clock and the battery need something behind them.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(if (scrolled) Bg.copy(alpha = 0.94f) else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun HomeRow(
+    vm: AppViewModel,
+    category: Category,
+    actions: VideoActions,
+    progress: Map<String, Float>,
+    except: Set<String> = emptySet()
+) {
+    if (category != Category.FOR_YOU) LaunchedEffect(category, vm.accountVersion) { vm.loadFeed(category) }
+    val feed = vm.feed(category)
+    val videos = feed.videos.filter { it.id !in except }.take(ROW_LIMIT)
+    // Everything there is may be up there already.
+    if (videos.isEmpty() && feed.videos.isNotEmpty()) return
+
+    // The recommendations get larger cards, with their whole title.
+    val large = category == Category.FOR_YOU
+    val width = if (large) 264.dp else 196.dp
+    Column {
+        SectionHeader(category.label, onOpen = { vm.openFeed(category) })
+        when {
+            videos.isNotEmpty() -> Shelf {
+                items(videos, key = { it.id }) {
+                    ShelfCard(
+                        it,
+                        actions,
+                        width,
+                        progress[it.id] ?: 0f,
+                        subtitle = if (large) it.byline() else it.channel,
+                        titleLines = if (large) 2 else 1
+                    )
                 }
+                item(key = "all") { SeeAllCard(width) { vm.openFeed(category) } }
+            }
+            feed.loading -> ShelfSkeleton(width)
+            else -> Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    feed.error ?: "Nada por ahora",
+                    Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Muted
+                )
+                TextAction("Reintentar") { vm.loadFeed(category, again = true) }
+            }
+        }
+    }
+}
+
+/** The videos that take turns at the top, over a soft copy of the one showing. */
+@Composable
+private fun Featured(
+    vm: AppViewModel,
+    actions: VideoActions,
+    videos: List<Video>,
+    progress: Map<String, Float>,
+    resume: HistoryEntry?
+) {
+    val account by vm.accounts.current.collectAsState()
+    val pager = rememberPagerState { videos.size }
+    val ids = videos.map { it.id }
+    // The wait starts over with every page, whether it turned by itself or by hand.
+    LaunchedEffect(ids, pager.settledPage) {
+        while (videos.size > 1) {
+            delay(TURN_MS)
+            // Not while it is being moved by hand, or hidden behind the player.
+            if (!pager.isScrollInProgress && !vm.playerExpanded) {
+                pager.animateScrollToPage((pager.currentPage + 1) % videos.size)
+            }
+        }
+    }
+    val current = videos.getOrNull(pager.currentPage)
+
+    Box(Modifier.fillMaxWidth()) {
+        Crossfade(current?.thumbnail.orEmpty(), Modifier.matchParentSize(), tween(600), label = "backdrop") {
+            SoftImage(it, Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Brush.verticalGradient(0f to Color(0x66000000), 0.4f to Color(0x1F000000), 1f to Bg))
+        )
+        Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(painterResource(R.drawable.ic_mark), null, Modifier.size(28.dp), tint = Ink)
+                Text("WTube", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
+                val signedIn = account
+                if (signedIn != null) {
+                    Avatar(signedIn.profile.avatar, signedIn.profile.name, 36.dp) { vm.navigate(Screen.Library) }
+                } else {
+                    RoundAction(Icons.Rounded.Person, "Tu cuenta", size = 38.dp) { vm.navigate(Screen.Library) }
+                }
+            }
+            when {
+                videos.isNotEmpty() -> {
+                    HorizontalPager(pager, key = { videos.getOrNull(it)?.id ?: it }, verticalAlignment = Alignment.Top) { page ->
+                        val video = videos.getOrNull(page) ?: return@HorizontalPager
+                        FeaturedPage(actions, video, progress[video.id] ?: 0f, resume?.takeIf { it.video.id == video.id })
+                    }
+                    Dots(videos.size, pager.currentPage)
+                }
+                vm.home.loading -> FeaturedSkeleton()
+                else -> Message("Nada por aquí", vm.home.error.orEmpty(), "Reintentar", vm::refreshHome)
             }
         }
     }
 }
 
 @Composable
-private fun CategoryTabs(categories: List<Category>, selected: Category, onSelect: (Category) -> Unit) {
-    Box(Modifier.fillMaxWidth().background(Bg).padding(bottom = 12.dp)) {
-        HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Line)
-        LazyRow(contentPadding = PaddingValues(horizontal = 6.dp)) {
-            items(categories) { category ->
-                val current = category == selected
-                Column(
-                    Modifier.clickable { onSelect(category) }.padding(horizontal = 10.dp).width(IntrinsicSize.Max),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        category.label,
-                        Modifier.padding(vertical = 11.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (current) Ink else Muted
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                            .background(if (current) Signal else Color.Transparent)
-                    )
-                }
+private fun FeaturedPage(actions: VideoActions, video: Video, progress: Float, resume: HistoryEntry?) {
+    val saved = actions.isSaved(video)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val shape = RoundedCornerShape(22.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .shadow(24.dp, shape)
+                .clip(shape)
+                .background(Panel)
+                .border(1.dp, Color(0x24FFFFFF), shape)
+                .clickable { actions.open(video) }
+        ) {
+            AsyncImage(video.thumbnail, video.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (video.live) {
+                Text(
+                    "EN DIRECTO",
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Signal)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
             }
         }
+        Box(Modifier.padding(top = 14.dp, start = 8.dp, end = 8.dp), contentAlignment = Alignment.Center) {
+            // Holds the room of two lines, so that nothing below moves from one video to the next.
+            Text("", style = MaterialTheme.typography.headlineSmall, minLines = 2)
+            Text(
+                video.title,
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            video.byline(),
+            Modifier.padding(top = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = Ink.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            Modifier.padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // The pill takes what the two round buttons leave, so that they are never squeezed.
+            PlayPill(progress, resume?.let { timeLeft(video.durationSec, it.positionMs) }, Modifier.weight(1f, fill = false)) {
+                actions.open(video)
+            }
+            RoundAction(Icons.Rounded.Headphones, "Escuchar", size = 48.dp) { actions.listen(video) }
+            RoundAction(
+                if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                if (saved) "Quitar de guardados" else "Guardar",
+                active = saved,
+                size = 48.dp
+            ) { actions.toggleSaved(video) }
+        }
+    }
+}
+
+/** The main button; for a video left half way it shows how far along it is. */
+@Composable
+private fun PlayPill(progress: Float, left: String?, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(48.dp).clip(CircleShape).background(Ink).clickable(onClick = onClick).padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.PlayArrow, null, Modifier.padding(end = 8.dp).size(22.dp), tint = Bg)
+        if (left != null) {
+            // The little bar is the first thing to give way on a narrow screen.
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 10.dp)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Bg.copy(alpha = 0.18f))
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Bg))
+            }
+        }
+        Text(
+            if (left != null) "Te $left" else "Reproducir",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = Bg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun Dots(count: Int, current: Int) {
+    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(count) {
+            Box(
+                Modifier
+                    .width(if (it == current) 18.dp else 6.dp)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(if (it == current) Ink else Color(0x59FFFFFF))
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeaturedSkeleton() {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(22.dp)).placeholder())
+        Box(Modifier.padding(top = 20.dp).fillMaxWidth(0.8f).height(22.dp).clip(CircleShape).placeholder())
+        Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.5f).height(13.dp).clip(CircleShape).placeholder())
+        Box(Modifier.padding(top = 18.dp).width(220.dp).height(48.dp).clip(CircleShape).placeholder())
     }
 }

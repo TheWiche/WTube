@@ -43,6 +43,17 @@ fun ago(atMs: Long, nowMs: Long = System.currentTimeMillis()): String {
     }
 }
 
+/** "quedan 14 min": what is still to be seen of a video left half way. */
+fun timeLeft(durationSec: Long, positionMs: Long): String {
+    val minutes = ((durationSec - positionMs / 1000).coerceAtLeast(0) + 59) / 60
+    return when {
+        minutes <= 1 -> "queda 1 min"
+        minutes < 60 -> "quedan $minutes min"
+        minutes % 60 == 0L -> "quedan ${minutes / 60} h"
+        else -> "quedan ${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
 /** Views and age, the second line under a title. */
 fun Video.facts(): String = listOf(
     if (views >= 0) formatCount(views) + if (live) " viendo" else " vistas" else "",

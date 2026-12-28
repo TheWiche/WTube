@@ -17,17 +17,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -64,8 +67,13 @@ data class VideoActions(
     val share: (Video) -> Unit,
     val openChannel: (url: String, name: String) -> Unit,
     /** Saving goes to the account's Watch later instead of this phone. */
-    val account: Boolean = false
+    val account: Boolean = false,
+    /** Plays without opening the player, to be heard rather than watched. */
+    val listen: (Video) -> Unit = open
 )
+
+/** The rounding of the pictures on cards. */
+val CardCorner = 14.dp
 
 /** How much of each watched video has been seen, for the bars under thumbnails. */
 @Composable
@@ -77,13 +85,27 @@ fun progressById(vm: AppViewModel): Map<String, Float> {
 /** Entries that were started and not finished. */
 fun List<HistoryEntry>.unfinished(): List<HistoryEntry> = filter { it.progress in 0.02f..0.95f }.take(10)
 
+/** The title of a section; with [onOpen], tapping it shows the whole of what is under it. */
 @Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+fun SectionHeader(
+    text: String,
+    modifier: Modifier = Modifier,
+    onOpen: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {}
+) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Box(Modifier.weight(1f)) {
+            Row(
+                if (onOpen != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen) else Modifier,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text, style = MaterialTheme.typography.titleLarge)
+                if (onOpen != null) Icon(Icons.Rounded.ChevronRight, "Ver todo", Modifier.size(22.dp), tint = Muted)
+            }
+        }
         trailing()
     }
 }
@@ -120,9 +142,9 @@ private fun TextPlaceholder(fraction: Float, height: Dp) {
 
 @Composable
 fun CardSkeleton() {
-    Column(Modifier.padding(bottom = 14.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).placeholder())
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).placeholder())
+        Row(Modifier.padding(top = 12.dp)) {
             Box(Modifier.size(38.dp).clip(CircleShape).placeholder())
             Column(Modifier.padding(start = 12.dp, top = 2.dp)) {
                 TextPlaceholder(0.9f, 14.dp)
@@ -133,12 +155,26 @@ fun CardSkeleton() {
     }
 }
 
+/** A row of cards still on their way. */
+@Composable
+fun ShelfSkeleton(width: Dp) {
+    Row(Modifier.padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(2) {
+            Column(Modifier.width(width)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(CardCorner)).placeholder())
+                Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.85f).height(13.dp).clip(CircleShape).placeholder())
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.5f).height(11.dp).clip(CircleShape).placeholder())
+            }
+        }
+    }
+}
+
 val RowThumbnailWidth = 156.dp
 
 @Composable
 fun RowSkeleton() {
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Box(Modifier.width(RowThumbnailWidth).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).placeholder())
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Box(Modifier.width(RowThumbnailWidth).aspectRatio(16f / 9f).clip(RoundedCornerShape(CardCorner)).placeholder())
         Column(Modifier.padding(start = 12.dp, top = 4.dp)) {
             TextPlaceholder(1f, 13.dp)
             Spacer(Modifier.height(8.dp))
@@ -165,7 +201,7 @@ fun Avatar(url: String, name: String, size: Dp, onClick: (() -> Unit)? = null) {
 }
 
 @Composable
-fun Thumbnail(video: Video, modifier: Modifier, corner: Dp = 10.dp, progress: Float = 0f) {
+fun Thumbnail(video: Video, modifier: Modifier, corner: Dp = CardCorner, progress: Float = 0f) {
     Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(corner)).background(Panel)) {
         AsyncImage(video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         val badge = if (video.live) "EN DIRECTO" else if (video.durationSec > 0) formatTime(video.durationSec * 1000) else ""
@@ -174,8 +210,8 @@ fun Thumbnail(video: Video, modifier: Modifier, corner: Dp = 10.dp, progress: Fl
                 badge,
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = if (progress > 0f) 9.dp else 6.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .padding(end = 8.dp, bottom = if (progress > 0f) 15.dp else 8.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(if (video.live) Signal else Color(0xD9000000))
                     .padding(horizontal = 5.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
@@ -183,8 +219,16 @@ fun Thumbnail(video: Video, modifier: Modifier, corner: Dp = 10.dp, progress: Fl
             )
         }
         if (progress > 0f) {
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF))) {
-                Box(Modifier.fillMaxWidth(progress.coerceAtMost(1f)).height(3.dp).background(Signal))
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x80FFFFFF))
+            ) {
+                Box(Modifier.fillMaxWidth(progress.coerceAtMost(1f)).fillMaxHeight().background(Signal))
             }
         }
     }
@@ -223,7 +267,7 @@ private fun MoreButton(video: Video, actions: VideoActions, open: Boolean, setOp
     }
 }
 
-/** A video at full width, edge to edge. */
+/** A video at full width. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoCard(video: Video, actions: VideoActions, progress: Float = 0f) {
@@ -232,10 +276,10 @@ fun VideoCard(video: Video, actions: VideoActions, progress: Float = 0f) {
         Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = { actions.open(video) }, onLongClick = { menu = true })
-            .padding(bottom = 14.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 18.dp)
     ) {
-        Thumbnail(video, Modifier.fillMaxWidth(), corner = 0.dp, progress = progress)
-        Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 12.dp)) {
+        Thumbnail(video, Modifier.fillMaxWidth(), corner = 16.dp, progress = progress)
+        Row(Modifier.padding(top = 12.dp)) {
             Avatar(video.channelAvatar, video.channel, 38.dp) {
                 if (video.channelUrl.isNotEmpty()) actions.openChannel(video.channelUrl, video.channel)
             }
@@ -270,7 +314,7 @@ fun VideoRow(
         Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = { actions.open(video) }, onLongClick = { menu = true })
-            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
     ) {
         Thumbnail(video, Modifier.width(RowThumbnailWidth), progress = progress)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
@@ -305,32 +349,95 @@ fun VideoRow(
     }
 }
 
+/** A row of cards to move along sideways. */
+@Composable
+fun Shelf(content: LazyListScope.() -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        content = content
+    )
+}
+
+/** A card of a shelf. Holding it opens its menu. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ShelfCard(
+    video: Video,
+    actions: VideoActions,
+    width: Dp,
+    progress: Float = 0f,
+    subtitle: String = video.channel,
+    titleLines: Int = 1
+) {
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        Modifier.width(width).combinedClickable(onClick = { actions.open(video) }, onLongClick = { menu = true })
+    ) {
+        Thumbnail(video, Modifier.fillMaxWidth(), progress = progress)
+        Text(
+            video.title,
+            Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = titleLines,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (subtitle.isNotEmpty()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        VideoMenu(video, actions, menu) { menu = false }
+    }
+}
+
+/** The end of a shelf that has more behind it. */
+@Composable
+fun SeeAllCard(width: Dp, onClick: () -> Unit) {
+    Box(
+        Modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(CardCorner)).background(Fill).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("Ver todo", style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 /** Videos left half way, to pick up where they were. */
 @Composable
 fun ContinueShelf(entries: List<HistoryEntry>, actions: VideoActions) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Shelf {
         items(entries, key = { it.video.id }) { entry ->
-            Column(Modifier.width(232.dp).clickable { actions.open(entry.video) }) {
-                Thumbnail(entry.video, Modifier.width(232.dp), progress = entry.progress)
-                Text(
-                    entry.video.title,
-                    Modifier.padding(top = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    entry.video.channel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            val left = timeLeft(entry.video.durationSec, entry.positionMs)
+            ShelfCard(
+                entry.video,
+                actions,
+                196.dp,
+                entry.progress,
+                listOf(entry.video.channel, left).filter { it.isNotBlank() }.joinToString("  ·  ")
+            )
         }
+    }
+}
+
+/** A round button with only an icon; [label] names it for screen readers. */
+@Composable
+fun RoundAction(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    size: Dp = 46.dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier.size(size).clip(CircleShape).background(if (active) Ink else Glass).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, Modifier.size(22.dp), tint = if (active) Bg else Ink)
     }
 }
 
@@ -345,10 +452,10 @@ fun ActionButton(
 ) {
     Row(
         modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (primary) Ink else Fill)
+            .clip(CircleShape)
+            .background(if (primary) Ink else Glass)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {

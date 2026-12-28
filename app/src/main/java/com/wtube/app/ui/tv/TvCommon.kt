@@ -58,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.wtube.app.data.Video
 import com.wtube.app.ui.Bg
+import com.wtube.app.ui.CardCorner
 import com.wtube.app.ui.Fill
 import com.wtube.app.ui.Ink
 import com.wtube.app.ui.Muted
@@ -266,6 +267,10 @@ fun TvVideoCard(
     showChannel: Boolean = true,
     /** Without the line under the title, where height is short. */
     compact: Boolean = false,
+    titleLines: Int = 2,
+    /** The line under the title, instead of the usual one. */
+    subtitle: String? = null,
+    onFocused: () -> Unit = {},
     onMenu: (open: Boolean) -> Unit = {}
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -282,7 +287,7 @@ fun TvVideoCard(
             }
             .onFocusChanged {
                 focused = it.isFocused
-                if (!it.isFocused) pressed = false
+                if (it.isFocused) onFocused() else pressed = false
             }
             // OK is handled here rather than by the click below. Held, the system repeats the press,
             // and that opens the menu: a timer of our own would also open it on a short press
@@ -313,7 +318,7 @@ fun TvVideoCard(
     ) {
         Thumbnail(
             video,
-            Modifier.fillMaxWidth().border(3.dp, if (focused) Ink else Color.Transparent, RoundedCornerShape(10.dp)),
+            Modifier.fillMaxWidth().border(3.dp, if (focused) Ink else Color.Transparent, RoundedCornerShape(CardCorner)),
             progress = progress
         )
         if (tag != null) {
@@ -324,13 +329,13 @@ fun TvVideoCard(
             Modifier.padding(top = if (tag == null) 8.dp else 2.dp),
             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             color = if (focused) Ink else Color(0xFFDADADF),
-            maxLines = 2,
-            minLines = 2,
+            maxLines = titleLines,
+            minLines = titleLines,
             overflow = TextOverflow.Ellipsis
         )
         if (!compact) {
             Text(
-                if (showChannel) video.byline() else video.facts(),
+                subtitle ?: if (showChannel) video.byline() else video.facts(),
                 Modifier.padding(top = 2.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,

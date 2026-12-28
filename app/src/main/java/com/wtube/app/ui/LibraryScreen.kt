@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,13 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,11 +38,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,8 +75,7 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
     val account by vm.accounts.current.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(account?.api) { vm.loadAccountLists() }
-    var allHistory by rememberSaveable { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
+    val progress = progressById(vm)
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -95,7 +95,7 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
         item {
             Text(
                 "Biblioteca",
-                Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp),
                 style = MaterialTheme.typography.headlineMedium
             )
         }
@@ -103,6 +103,7 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
         item {
             AccountCard(
                 account,
+                picture = (history.firstOrNull()?.video ?: saved.firstOrNull())?.thumbnail.orEmpty(),
                 onSignIn = { context.startActivity(Intent(context, SignInActivity::class.java)) },
                 onSignOut = vm.accounts::signOut
             )
@@ -118,19 +119,27 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
             val lists = vm.accountLists
             item { SectionHeader("Tus listas") }
             item {
-                ListEntry("Ver más tarde", icon = Icons.Rounded.BookmarkBorder) {
-                    vm.openCollection("VL" + YouTubeAccount.WATCH_LATER, "Ver más tarde")
-                }
-                ListEntry("Vídeos que te gustan", icon = Icons.Outlined.ThumbUp) {
-                    vm.openCollection("VL" + YouTubeAccount.LIKED, "Vídeos que te gustan")
-                }
-                ListEntry("Historial de YouTube", icon = Icons.Rounded.History) {
-                    vm.openCollection(YouTubeAccount.HISTORY, "Historial de YouTube")
-                }
-            }
-            items(lists.playlists, key = { "playlist-" + it.id }) { playlist ->
-                ListEntry(playlist.title, playlist.detail, thumbnail = playlist.thumbnail) {
-                    vm.openCollection("VL" + playlist.id, playlist.title)
+                Shelf {
+                    item {
+                        ListCard("Ver más tarde", icon = Icons.Rounded.BookmarkBorder) {
+                            vm.openCollection("VL" + YouTubeAccount.WATCH_LATER, "Ver más tarde")
+                        }
+                    }
+                    item {
+                        ListCard("Vídeos que te gustan", icon = Icons.Outlined.ThumbUp) {
+                            vm.openCollection("VL" + YouTubeAccount.LIKED, "Vídeos que te gustan")
+                        }
+                    }
+                    item {
+                        ListCard("Historial de YouTube", icon = Icons.Rounded.History) {
+                            vm.openCollection(YouTubeAccount.HISTORY, "Historial de YouTube")
+                        }
+                    }
+                    items(lists.playlists, key = { it.id }) { playlist ->
+                        ListCard(playlist.title, playlist.detail, Icons.Rounded.PlayArrow, playlist.thumbnail) {
+                            vm.openCollection("VL" + playlist.id, playlist.title)
+                        }
+                    }
                 }
             }
 
@@ -162,33 +171,40 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
 
         // With an account, "Guardar" goes to Watch later; what was saved on the phone before stays.
         if (account == null || saved.isNotEmpty()) {
-            item { SectionHeader(if (account == null) "Guardados" else "Guardados en este teléfono") }
-            if (saved.isEmpty()) {
-                item { Hint("Mantén pulsado un vídeo para guardarlo.") }
+            item {
+                SectionHeader(
+                    if (account == null) "Guardados" else "Guardados en este teléfono",
+                    onOpen = if (saved.isEmpty()) null else ({ vm.navigate(Screen.Saved) })
+                )
             }
-            items(saved, key = { "saved-" + it.id }) { VideoRow(it, actions) }
-        }
-
-        item {
-            SectionHeader(if (account == null) "Historial" else "Visto en este teléfono") {
-                if (history.size > 8) {
-                    TextAction(if (allHistory) "Ver menos" else "Ver todo") { allHistory = !allHistory }
+            item {
+                if (saved.isEmpty()) {
+                    Hint("Mantén pulsado un vídeo para guardarlo.")
+                } else {
+                    Shelf {
+                        items(saved.take(ROW_LIMIT), key = { it.id }) {
+                            ShelfCard(it, actions, 196.dp, progress[it.id] ?: 0f)
+                        }
+                    }
                 }
             }
         }
-        if (history.isEmpty()) {
-            item { Hint("Lo que veas aparecerá aquí.") }
+
+        item {
+            SectionHeader(
+                if (account == null) "Historial" else "Visto en este teléfono",
+                onOpen = if (history.isEmpty()) null else ({ vm.navigate(Screen.History) })
+            )
         }
-        items(if (allHistory) history else history.take(8), key = { "history-" + it.video.id }) {
-            VideoRow(it.video, actions, it.progress)
-        }
-        if (history.isNotEmpty()) {
-            item {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    TextAction(if (confirmClear) "Toca otra vez para borrar" else "Borrar historial") {
-                        if (confirmClear) vm.library.clearHistory()
-                        confirmClear = !confirmClear
+        item {
+            if (history.isEmpty()) {
+                Hint("Lo que veas aparecerá aquí.")
+            } else {
+                Shelf {
+                    items(history.take(ROW_LIMIT), key = { it.video.id }) {
+                        ShelfCard(it.video, actions, 196.dp, it.progress)
                     }
+                    item(key = "all") { SeeAllCard(196.dp) { vm.navigate(Screen.History) } }
                 }
             }
         }
@@ -239,29 +255,34 @@ fun LibraryScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: Paddin
 }
 
 @Composable
-private fun AccountCard(account: Account?, onSignIn: () -> Unit, onSignOut: () -> Unit) {
+private fun AccountCard(account: Account?, picture: String, onSignIn: () -> Unit, onSignOut: () -> Unit) {
     if (account == null) {
-        Column(
+        Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .background(Panel)
-                .padding(16.dp)
         ) {
-            Text("Tu cuenta de YouTube", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Tus recomendaciones, suscripciones, Ver más tarde, Me gusta, listas e historial.",
-                Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = Muted
-            )
-            ActionButton("Iniciar sesión", Modifier.fillMaxWidth().padding(top = 12.dp), primary = true, onClick = onSignIn)
+            if (picture.isNotEmpty()) {
+                SoftImage(picture, Modifier.matchParentSize())
+                Box(Modifier.matchParentSize().background(Color(0x99000000)))
+            }
+            Column(Modifier.padding(18.dp)) {
+                Text("Tu cuenta de YouTube", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Tus recomendaciones, suscripciones, Ver más tarde, Me gusta, listas e historial.",
+                    Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.copy(alpha = 0.75f)
+                )
+                ActionButton("Iniciar sesión", Modifier.padding(top = 14.dp), primary = true, onClick = onSignIn)
+            }
         }
     } else {
         var confirm by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(account.profile.avatar, account.profile.name, 48.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(account.profile.avatar, account.profile.name, 52.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(account.profile.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (account.profile.handle.isNotEmpty()) {
@@ -278,19 +299,16 @@ private fun AccountCard(account: Account?, onSignIn: () -> Unit, onSignOut: () -
 
 @Composable
 private fun ChannelShelf(channels: List<Channel>, actions: VideoActions) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    Shelf {
         items(channels, key = { it.url }) { channel ->
             Column(
                 Modifier.width(76.dp).clickable { actions.openChannel(channel.url, channel.name) },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Avatar(channel.avatar, channel.name, 60.dp)
+                Avatar(channel.avatar, channel.name, 68.dp)
                 Text(
                     channel.name,
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = Muted,
                     maxLines = 1,
@@ -302,40 +320,35 @@ private fun ChannelShelf(channels: List<Channel>, actions: VideoActions) {
     }
 }
 
-/** A row that opens one of the account's lists. */
+/** A card that opens one of the account's lists. */
 @Composable
-private fun ListEntry(
+private fun ListCard(
     title: String,
     detail: String = "",
     icon: ImageVector? = null,
     thumbnail: String = "",
     onClick: () -> Unit
 ) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(Modifier.width(160.dp).clickable(onClick = onClick)) {
         Box(
-            Modifier.width(72.dp).height(40.dp).clip(RoundedCornerShape(8.dp)).background(Fill),
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(CardCorner)).background(Fill),
             contentAlignment = Alignment.Center
         ) {
-            if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = Ink)
+            if (icon != null) Icon(icon, null, Modifier.size(28.dp), tint = Ink)
             if (thumbnail.isNotEmpty()) {
                 AsyncImage(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
-            }
+        Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail.isNotEmpty()) {
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
         }
     }
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = Muted)
+    Text(text, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium, color = Muted)
 }
 
 @Composable

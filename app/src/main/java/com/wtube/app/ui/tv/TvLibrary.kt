@@ -47,6 +47,7 @@ import com.wtube.app.data.Channel
 import com.wtube.app.data.account.YouTubeAccount
 import com.wtube.app.ui.AppViewModel
 import com.wtube.app.ui.Avatar
+import com.wtube.app.ui.CardCorner
 import com.wtube.app.ui.Ink
 import com.wtube.app.ui.Muted
 import com.wtube.app.ui.Panel
@@ -317,8 +318,8 @@ private fun PlaylistCard(title: String, detail: String, thumbnail: String, modif
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .border(3.dp, if (focused) Ink else Color.Transparent, RoundedCornerShape(10.dp))
-                .clip(RoundedCornerShape(10.dp))
+                .border(3.dp, if (focused) Ink else Color.Transparent, RoundedCornerShape(CardCorner))
+                .clip(RoundedCornerShape(CardCorner))
                 .background(Panel)
         ) {
             if (thumbnail.isNotEmpty()) AsyncImage(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -86,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -144,6 +147,8 @@ fun PlayerOverlay(
     // How far the mini player has been pushed aside to close it, in pixels.
     val swipe = remember { mutableFloatStateOf(0f) }
     val tint by animateColorAsState(rememberTint(now.video.thumbnail), tween(500), label = "tint")
+    // The same colour, lighter: it washes down the page from under the picture.
+    val wash by animateColorAsState(rememberTint(now.video.thumbnail, 0.32f), tween(500), label = "wash")
 
     LaunchedEffect(vm.playerExpanded, dragging) {
         if (!dragging) expansion.animateTo(if (vm.playerExpanded) 1f else 0f, smooth)
@@ -183,18 +188,21 @@ fun PlayerOverlay(
                     .offset(y = (miniTop * (1f - p)))
                     .fillMaxSize()
                     .alpha((p * 1.6f).coerceAtMost(1f))
-                    .background(tint)
+                    .background(Bg)
                     // Swallows touches, so nothing underneath reacts.
                     .pointerInput(Unit) { detectTapGestures { } }
             ) {
                 Box(Modifier.fillMaxWidth().height(statusBar).background(Color.Black))
                 WatchDetails(
                     vm, now, actions,
-                    Modifier.fillMaxSize().padding(top = statusBar + fullVideoHeight),
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = statusBar + fullVideoHeight)
+                        .background(Brush.verticalGradient(0f to wash, 0.55f to Bg)),
                     onSheet = { sheet = it }
                 )
                 // Keeps the list from running under the system buttons.
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemNav).background(tint.copy(alpha = 0.92f)))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemNav).background(Bg.copy(alpha = 0.92f)))
             }
         }
 
@@ -373,7 +381,7 @@ private fun BoxScope.PlayerControls(
                         Modifier
                             .size(64.dp)
                             .clip(CircleShape)
-                            .background(Color(0x80000000))
+                            .background(Ink)
                             .clickable {
                                 interaction++
                                 engine.togglePlay()
@@ -385,7 +393,7 @@ private fun BoxScope.PlayerControls(
                             state.playing -> Icons.Rounded.Pause
                             else -> Icons.Rounded.PlayArrow
                         }
-                        Icon(icon, "Reproducir o pausar", Modifier.size(42.dp), tint = Color.White)
+                        Icon(icon, "Reproducir o pausar", Modifier.size(38.dp), tint = Bg)
                     }
                     ControlIcon(Icons.Rounded.SkipNext, "Siguiente", 32.dp) {
                         interaction++
@@ -575,13 +583,14 @@ private fun WatchDetails(
     key(video.id) {
         LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
-                    Text(video.title, style = MaterialTheme.typography.titleLarge)
-                    val facts = listOf(
-                        video.facts(),
-                        stream?.likes?.takeIf { it >= 0 }?.let { formatCount(it) + " me gusta" }.orEmpty()
-                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
-                    Text(facts, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)) {
+                    Text(video.title, style = MaterialTheme.typography.headlineSmall)
+                    // With an account the count goes on the «Me gusta» button.
+                    val likes = stream?.likes?.takeIf { it >= 0 && account == null }
+                    val facts = listOf(video.facts(), likes?.let { formatCount(it) + " me gusta" }.orEmpty())
+                        .filter { it.isNotBlank() }
+                        .joinToString("  ·  ")
+                    Text(facts, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = Ink.copy(alpha = 0.7f))
                 }
             }
             item {
@@ -591,10 +600,10 @@ private fun WatchDetails(
                         .clickable(enabled = video.channelUrl.isNotEmpty()) {
                             actions.openChannel(video.channelUrl, video.channel)
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Avatar(video.channelAvatar, video.channel, 40.dp)
+                    Avatar(video.channelAvatar, video.channel, 42.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(video.channel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val followers = stream?.subscribers ?: -1
@@ -612,36 +621,41 @@ private fun WatchDetails(
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val background = vm.settings.backgroundPlayback
+                    ActionPill("2º plano", Icons.Rounded.Headphones, background) {
+                        vm.settings.backgroundPlayback = !background
+                    }
                     if (account != null) {
                         val liked = likedVideos[video.id] == true
-                        WatchAction(
-                            "Me gusta",
+                        val count = stream?.likes?.takeIf { it >= 0 }?.let { formatCount(it) }
+                        ActionPill(
+                            count ?: "Me gusta",
                             if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                            active = liked,
-                            Modifier.weight(1f)
+                            liked
                         ) { vm.accounts.setLiked(video.id, !liked) }
                     }
                     val isSaved = actions.isSaved(video)
-                    WatchAction(
-                        if (isSaved) "Guardado" else "Guardar",
+                    RoundAction(
                         if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        active = isSaved,
-                        Modifier.weight(1f)
+                        if (isSaved) "Guardado" else "Guardar",
+                        active = isSaved
                     ) { actions.toggleSaved(video) }
-                    WatchAction("2º plano", Icons.Rounded.Headphones, vm.settings.backgroundPlayback, Modifier.weight(1f)) {
-                        vm.settings.backgroundPlayback = !vm.settings.backgroundPlayback
-                    }
+                    RoundAction(Icons.Rounded.HighQuality, "Calidad del vídeo") { onSheet(Sheet.QUALITY) }
                     val minutes = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1) }
-                    WatchAction(
-                        minutes?.let { "$it min" } ?: "Apagado",
-                        Icons.Rounded.Bedtime,
-                        active = sleepAt != null,
-                        Modifier.weight(1f)
-                    ) { onSheet(Sheet.TIMER) }
-                    WatchAction("Compartir", Icons.Rounded.Share, active = false, Modifier.weight(1f)) {
-                        actions.share(video)
+                    if (minutes != null) {
+                        ActionPill("$minutes min", Icons.Rounded.Bedtime, true) { onSheet(Sheet.TIMER) }
+                    } else {
+                        RoundAction(Icons.Rounded.Bedtime, "Temporizador") { onSheet(Sheet.TIMER) }
                     }
+                    RoundAction(Icons.Rounded.Share, "Compartir") { actions.share(video) }
                 }
             }
             if (description.isNotBlank()) {
@@ -650,11 +664,11 @@ private fun WatchDetails(
                         description,
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(Fill)
                             .clickable(remember { MutableInteractionSource() }, null) { showDescription = !showDescription }
-                            .padding(12.dp),
+                            .padding(14.dp),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = if (showDescription) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis
@@ -662,7 +676,6 @@ private fun WatchDetails(
                 }
             }
             item {
-                HorizontalDivider(Modifier.padding(top = 8.dp), color = Line)
                 SectionHeader("A continuación") {
                     Text("Automático", style = MaterialTheme.typography.labelMedium, color = Muted)
                     Switch(vm.settings.autoplay, engine::setAutoplay, Modifier.padding(start = 10.dp).height(28.dp))
@@ -677,26 +690,15 @@ private fun WatchDetails(
     }
 }
 
-/** A round toggle with its name underneath. */
+/** A pill with an icon and a word; white while what it stands for is on. */
 @Composable
-private fun WatchAction(label: String, icon: ImageVector, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+private fun ActionPill(label: String, icon: ImageVector, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.height(46.dp).clip(CircleShape).background(if (on) Ink else Glass).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).background(if (active) Ink else Fill),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, Modifier.size(22.dp), tint = if (active) Bg else Ink)
-        }
-        Text(
-            label,
-            Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) Ink else Muted,
-            maxLines = 1
-        )
+        Icon(icon, null, Modifier.padding(end = 8.dp).size(20.dp), tint = if (on) Bg else Ink)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Bg else Ink, maxLines = 1)
     }
 }
 

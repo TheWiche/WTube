@@ -18,6 +18,8 @@ val Panel = Color(0xFF1A1A1D)
 /** Translucent, so it sits on the plain background and on a tinted page alike. */
 val Fill = Color(0x17FFFFFF)
 val Line = Color(0x1AFFFFFF)
+/** A stronger fill, for round buttons that sit on pictures and tinted pages. */
+val Glass = Color(0x26FFFFFF)
 val Ink = Color(0xFFF4F4F5)
 val Muted = Color(0xFFA2A2AA)
 

@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,6 +55,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ import com.wtube.app.player.PlaybackService
 import com.wtube.app.ui.tv.TvApp
 
 private val NavBarHeight = 64.dp
+private val NavFade = 22.dp
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -183,7 +185,8 @@ class MainActivity : ComponentActivity() {
                 isSaved = { video -> if (signedIn) video.id in watchLater else saved.any { it.id == video.id } },
                 share = ::share,
                 openChannel = vm::openChannel,
-                account = signedIn
+                account = signedIn,
+                listen = vm::listen
             )
         }
 
@@ -234,7 +237,7 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 val systemNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val bottom = PaddingValues(
-                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 8.dp else 8.dp
+                    bottom = systemNav + NavBarHeight + if (now != null) MiniPlayerHeight + 8.dp else NavFade
                 )
                 when (val screen = vm.screen) {
                     Screen.Home -> HomeScreen(vm, actions, bottom)
@@ -242,6 +245,9 @@ class MainActivity : ComponentActivity() {
                     Screen.Library -> LibraryScreen(vm, actions, bottom)
                     is Screen.ChannelView -> ChannelScreen(vm, screen, actions, bottom)
                     is Screen.Collection -> CollectionScreen(vm, screen, actions, bottom)
+                    is Screen.CategoryList -> CategoryListScreen(vm, screen, actions, bottom)
+                    Screen.Saved -> SavedScreen(vm, actions, bottom)
+                    Screen.History -> HistoryScreen(vm, actions, bottom)
                 }
                 NavBar(Modifier.align(Alignment.BottomCenter))
                 now?.let {
@@ -267,14 +273,17 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun NavBar(modifier: Modifier) {
-        Box(modifier.fillMaxWidth().background(Bg).navigationBarsPadding().height(NavBarHeight)) {
-            val current = vm.backStack.lastOrNull { it.isTab }
-            Row(Modifier.fillMaxSize()) {
-                NavItem("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, current, Screen.Home)
-                NavItem("Buscar", Icons.Rounded.Search, Icons.Outlined.Search, current, Screen.Search)
-                NavItem("Biblioteca", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, current, Screen.Library)
+        Column(modifier.fillMaxWidth()) {
+            // What scrolls underneath fades out instead of meeting an edge.
+            Box(Modifier.fillMaxWidth().height(NavFade).background(Brush.verticalGradient(listOf(Color.Transparent, Bg))))
+            Box(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().height(NavBarHeight)) {
+                val current = vm.backStack.lastOrNull { it.isTab }
+                Row(Modifier.fillMaxSize()) {
+                    NavItem("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, current, Screen.Home)
+                    NavItem("Buscar", Icons.Rounded.Search, Icons.Outlined.Search, current, Screen.Search)
+                    NavItem("Biblioteca", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, current, Screen.Library)
+                }
             }
-            HorizontalDivider(color = Line)
         }
     }
 
