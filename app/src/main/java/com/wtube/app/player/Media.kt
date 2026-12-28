@@ -98,8 +98,9 @@ internal fun describe(error: Exception): String = when {
     error is java.io.IOException -> "Sin conexión. Revisa tu internet."
     error.javaClass.simpleName.contains("ReCaptcha") -> "YouTube pide un captcha. Prueba más tarde."
     error.javaClass.simpleName.contains("AgeRestricted") -> "Vídeo con restricción de edad: WTube no puede reproducirlo."
-    // The extractor's client gets nothing for some public videos, "made for kids" ones among them.
-    error.javaClass.simpleName == "ContentNotAvailableException" ->
-        "YouTube no deja reproducir este vídeo aquí (pasa con algunos vídeos para niños)."
+    // These two come after the second way of asking has been refused as well.
+    error.javaClass.simpleName == "SignInConfirmNotBotException" ->
+        "YouTube está bloqueando los vídeos en esta red por ahora. Prueba más tarde o cambia de Wi-Fi a datos."
+    error.javaClass.simpleName == "ContentNotAvailableException" -> "YouTube no deja reproducir este vídeo aquí."
     else -> error.message ?: "No se pudo reproducir este vídeo"
 }

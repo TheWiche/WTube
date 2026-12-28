@@ -18,6 +18,7 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
@@ -32,7 +33,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
 /** The only class that talks to YouTube. Plain Kotlin, so it also runs in JVM tests. */
-class YouTubeRepository(language: String = "es", country: String = "CO") {
+class YouTubeRepository(private val language: String = "es", private val country: String = "CO") {
 
     private val youtube = ServiceList.YouTube
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -77,6 +78,15 @@ class YouTubeRepository(language: String = "es", country: String = "CO") {
     }
 
     private fun extract(id: String): PlayableStream {
+        val refused = try {
+            return fromExtractor(id)
+        } catch (e: ParsingException) {
+            e
+        }
+        return runCatching { BackupPlayer.stream(id, language, country) }.getOrNull() ?: throw refused
+    }
+
+    private fun fromExtractor(id: String): PlayableStream {
         val info = StreamInfo.getInfo(youtube, "https://www.youtube.com/watch?v=$id")
         val live = info.streamType == StreamType.LIVE_STREAM
         val video = Video(

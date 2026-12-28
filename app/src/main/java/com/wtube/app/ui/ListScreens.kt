@@ -20,6 +20,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.key
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -74,10 +76,12 @@ fun CategoryListScreen(
         ScreenTitle(category.label, { vm.back() })
         PullToRefreshBox(
             isRefreshing = state.loading && state.videos.isNotEmpty(),
-            onRefresh = { vm.loadFeed(category, again = true) },
+            onRefresh = { vm.loadFeed(category, again = true, pulled = true) },
             modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = bottomPadding) {
+            // After a pull the list starts from its top again, not from where its first card went.
+            val list = key(state.turn) { rememberLazyListState() }
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = bottomPadding) {
                 if (state.videos.isEmpty()) {
                     if (state.loading) {
                         items(3) { CardSkeleton() }

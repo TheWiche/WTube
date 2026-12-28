@@ -76,7 +76,9 @@ data class FeedState(
     val next: String? = null,
     val moreFailed: Boolean = false,
     /** Said above the list when it is not quite what was asked for. */
-    val notice: String? = null
+    val notice: String? = null,
+    /** Goes up each time the screen is pulled down, so the row starts from its first card again. */
+    val turn: Int = 0
 )
 
 data class CollectionState(
@@ -137,6 +139,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val feeds = mutableStateMapOf(Category.FOR_YOU to FeedState(library.cachedFeed))
     /** The recommendations, which lead the home screen. */
     val home: FeedState get() = feed(Category.FOR_YOU)
+    private val led = HashMap<Category, HashSet<String>>()
     /** Goes up each time new recommendations arrive, so the home screen can start at the top. */
     var homeVersion by mutableStateOf(0)
         private set
@@ -187,6 +190,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         backStack.removeAll { it is Screen.Collection || it is Screen.CategoryList && it.category.needsAccount }
         library.cachedFeed = emptyList()
         feeds.clear()
+        led.clear()
         accountVersion++
         refreshHome()
     }
@@ -319,7 +323,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun feed(category: Category): FeedState = feeds[category] ?: FeedState(loading = true)
 
     /** Reads a row of the home screen, unless it is there already; [again] reads it anew. */
-    fun loadFeed(category: Category, again: Boolean = false) {
+    fun loadFeed(category: Category, again: Boolean = false, pulled: Boolean = false) {
         val old = feeds[category]
         if (!again && old != null && (old.videos.isNotEmpty() || feedJobs[category]?.isActive == true)) return
         feedJobs[category]?.cancel()
@@ -336,12 +340,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     return@launch
                 }
-                feeds[category] = feed
+                // Subscriptions are in the order they were published, and stay that way.
+                val videos = if (!pulled || category == Category.SUBSCRIPTIONS) feed.videos
+                else Feed.turnOver(old?.videos.orEmpty(), feed.videos, led.getOrPut(category) { HashSet() })
+                feeds[category] = feed.copy(videos = videos, turn = (old?.turn ?: 0) + if (pulled) 1 else 0)
                 if (category == Category.FOR_YOU) {
                     homeVersion++
-                    library.cachedFeed = feed.videos
+                    library.cachedFeed = videos
                     // The first cards are the likeliest taps: have their streams ready.
-                    feed.videos.take(2).forEach { youtube.prefetch(it.id) }
+                    videos.take(2).forEach { youtube.prefetch(it.id) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -353,8 +360,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Reads the recommendations anew, and every row that has been looked at. */
-    fun refreshHome() {
-        (feeds.keys + Category.FOR_YOU).toList().forEach { loadFeed(it, again = true) }
+    fun refreshHome(pulled: Boolean = false) {
+        (feeds.keys + Category.FOR_YOU).toList().forEach { loadFeed(it, again = true, pulled = pulled) }
     }
 
     fun openFeed(category: Category) {
@@ -505,12 +512,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val uploads = subscriptions.map { channel ->
             async { quietly { youtube.channel(channel.url).videos.take(8) } }
         }
-        val related = watched.take(3).map { entry ->
-            async { quietly { youtube.stream(entry.video.id).related.take(12) } }
+        // What is related to the last thing watched, and to a couple of others that change each time.
+        val starts = watched.take(1) + watched.drop(1).take(11).shuffled().take(2)
+        val related = starts.map { entry ->
+            async { quietly { youtube.stream(entry.video.id).related.take(20) } }
         }
         val seen = watched.filter { it.progress > 0.5f }.map { it.video.id }.toSet()
         val mixed = Feed.mix((uploads + related).awaitAll(), seen)
-        if (mixed.size >= 10) mixed else Feed.mix(listOf(mixed) + youtube.trending(), seen)
+        // With little to go on, what is popular fills in, so there is something to move on to.
+        if (mixed.size >= 24) mixed else Feed.mix(listOf(mixed) + youtube.trending(), seen)
     }
 
     private suspend fun quietly(block: suspend () -> List<Video>): List<Video> = try {

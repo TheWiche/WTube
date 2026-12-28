@@ -24,4 +24,19 @@ object Feed {
         }
         return result
     }
+
+    /**
+     * [fresh] with what has already led the row moved to the back, so that pulling the screen down
+     * shows something else even when the answer is the same. [seen] gathers what has led it, and
+     * starts over once there is too little left.
+     */
+    fun turnOver(old: List<Video>, fresh: List<Video>, seen: MutableSet<String>, front: Int = 8): List<Video> {
+        val leading = old.take(front).map { it.id }
+        seen.addAll(leading)
+        if (fresh.count { it.id !in seen } < front) {
+            seen.clear()
+            seen.addAll(leading)
+        }
+        return fresh.sortedBy { it.id in seen }
+    }
 }

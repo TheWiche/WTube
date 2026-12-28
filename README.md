@@ -6,6 +6,7 @@ Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anunci
 
 - Inicio con un vídeo destacado arriba y una fila para cada cosa: seguir viendo, para ti, suscripciones,
   tendencias, música, tecnología, gaming, noticias y en directo. El título de una fila la abre entera.
+  Al deslizar hacia abajo llegan otros vídeos.
 - Buscador arriba, con sugerencias, y páginas de canal.
 - Shorts a pantalla completa: se pasa al siguiente deslizando hacia arriba y se pausa con un toque. El
   siguiente ya está preparado.
@@ -15,6 +16,8 @@ Reproductor de vídeos de YouTube para Android y Android TV, nativo y sin anunci
   automática no pasa de la resolución de la pantalla; en el menú del reproductor o en Ajustes («Calidad por
   defecto») se puede pedir más. Los vídeos en directo y los casos en que esto falle usan la lista HLS de
   YouTube, que llega a 1080p.
+- Si YouTube niega un vídeo (pasa con algunos marcados «para niños», y a ratos con quien no ha iniciado
+  sesión), se pide por una segunda vía, que llega a 1080p. No siempre lo consigue.
 - Audio en segundo plano y con la pantalla apagada, con controles en la notificación. Al rato de no
   mirarse, el vídeo baja a la calidad mínima para gastar menos datos y vuelve al regresar.
 - Precarga el siguiente vídeo para que empiece al instante.

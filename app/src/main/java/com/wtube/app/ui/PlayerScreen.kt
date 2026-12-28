@@ -648,7 +648,6 @@ private fun WatchDetails(
                         if (isSaved) "Guardado" else "Guardar",
                         active = isSaved
                     ) { actions.toggleSaved(video) }
-                    RoundAction(Icons.Rounded.HighQuality, "Calidad del vídeo") { onSheet(Sheet.QUALITY) }
                     val minutes = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1) }
                     if (minutes != null) {
                         ActionPill("$minutes min", Icons.Rounded.Bedtime, true) { onSheet(Sheet.TIMER) }

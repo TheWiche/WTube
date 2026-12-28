@@ -32,6 +32,19 @@ class DataTest {
     }
 
     @Test
+    fun pullingDownMovesWhatLedToTheBack() {
+        val videos = (1..6).map { video("$it") }
+        val seen = HashSet<String>()
+        val first = Feed.turnOver(videos, videos, seen, front = 2)
+        assertEquals(listOf("3", "4", "5", "6", "1", "2"), first.map { it.id })
+        val second = Feed.turnOver(first, videos, seen, front = 2)
+        assertEquals(listOf("5", "6", "1", "2", "3", "4"), second.map { it.id })
+        // Too little left that has not led: it starts round again, behind what is on screen.
+        val third = Feed.turnOver(second, videos, seen, front = 2)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6"), third.map { it.id })
+    }
+
+    @Test
     fun libraryPersistsAndResumes() {
         val library = Library(folder.root)
         library.recordWatch(video("a"), 40_000)

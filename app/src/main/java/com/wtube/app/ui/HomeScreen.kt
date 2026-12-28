@@ -51,7 +51,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,12 +107,18 @@ fun HomeScreen(vm: AppViewModel, actions: VideoActions, bottomPadding: PaddingVa
         derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > barGone }
     }
     val refresh = rememberPullToRefreshState()
-    val refreshing = home.loading && home.videos.isNotEmpty()
+    // The spinner stays until what was pulled for has arrived, even on a screen that had nothing.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(pulled, home.loading) { if (pulled && !home.loading) pulled = false }
+    val refreshing = pulled || home.loading && home.videos.isNotEmpty()
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
-            onRefresh = vm::refreshHome,
+            onRefresh = {
+                pulled = true
+                vm.refreshHome(pulled = true)
+            },
             modifier = Modifier.fillMaxSize(),
             state = refresh,
             indicator = {
@@ -175,18 +184,20 @@ private fun HomeRow(
     Column {
         SectionHeader(category.label, onOpen = { vm.openFeed(category) })
         when {
-            videos.isNotEmpty() -> Shelf {
-                items(videos, key = { it.id }) {
-                    ShelfCard(
-                        it,
-                        actions,
-                        width,
-                        progress[it.id] ?: 0f,
-                        subtitle = if (large) it.byline() else it.channel,
-                        titleLines = if (large) 2 else 1
-                    )
+            videos.isNotEmpty() -> key(feed.turn) {
+                Shelf {
+                    items(videos, key = { it.id }) {
+                        ShelfCard(
+                            it,
+                            actions,
+                            width,
+                            progress[it.id] ?: 0f,
+                            subtitle = if (large) it.byline() else it.channel,
+                            titleLines = if (large) 2 else 1
+                        )
+                    }
+                    item(key = "all") { SeeAllCard(width) { vm.openFeed(category) } }
                 }
-                item(key = "all") { SeeAllCard(width) { vm.openFeed(category) } }
             }
             feed.loading -> ShelfSkeleton(width)
             else -> Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -211,10 +222,15 @@ private fun Featured(
     progress: Map<String, Float>,
     resume: HistoryEntry?
 ) {
-    val pager = rememberPagerState { videos.size }
+    // After a pull it starts over, on the first of the new recommendations: what was left half way
+    // is still one swipe back.
+    val turn = vm.home.turn
+    val pager = key(turn) {
+        rememberPagerState(if (turn > 0 && resume != null && videos.size > 1) 1 else 0) { videos.size }
+    }
     val ids = videos.map { it.id }
     // The wait starts over with every page, whether it turned by itself or by hand.
-    LaunchedEffect(ids, pager.settledPage) {
+    LaunchedEffect(pager, ids, pager.settledPage) {
         while (videos.size > 1) {
             delay(TURN_MS)
             // Not while it is being moved by hand, or hidden behind the player.
